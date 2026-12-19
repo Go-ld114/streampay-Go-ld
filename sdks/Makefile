@@ -4,7 +4,7 @@ TS_DIR := typescript
 RUST_DIR := rust
 PYTHON_DIR := python
 
-.PHONY: help spec generate check check-spec vectors test test-python test-rust publish-dry-run clean conformance conformance-test conformance-live mobile-check mobile-bindings
+.PHONY: help spec generate check check-spec vectors test test-python test-rust test-go publish-dry-run clean conformance conformance-test conformance-live mobile-check mobile-bindings
 
 help:
 	@echo "spec              re-derive spec/streampay.spec.json + FINGERPRINT from the contract"
@@ -15,6 +15,7 @@ help:
 	@echo "test              TypeScript SDK: typecheck, build, tests (incl. vectors)"
 	@echo "test-python       Python SDK: install package + conformance/runtime tests"
 	@echo "test-rust         Rust SDK: conformance vectors + doctests"
+	@echo "test-go           Go SDK: vet + unit/vector conformance tests + example build"
 	@echo "conformance       TypeScript + Rust + Python decode every shared vector"
 	@echo "publish-dry-run   npm pack --dry-run for the TypeScript SDK (no upload)"
 
@@ -43,6 +44,9 @@ test-python:
 
 test-rust:
 	cd $(RUST_DIR) && cargo test
+
+test-go:
+	cd go && go vet ./... && go test ./... && go build ./...
 
 conformance:
 	./conformance/run.sh

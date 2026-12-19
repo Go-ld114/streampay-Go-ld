@@ -41,6 +41,7 @@
     "sdk:check": "python sdks/generator/generate.py --check",
     "test:sdk:generator": "python -m unittest discover -s sdks/generator -p \"test_*.py\"",
     "test:sdk:python": "python -m unittest discover -s sdks/python/tests -p \"test_*.py\"",
+    "test:sdk:go": "cd sdks/go && go vet ./... && go test ./... && go build ./...",
     "generated:surface": "bash scripts/check_generated.sh surface",
     "generated:catalog": "bash scripts/check_generated.sh catalog",
     "generated:vectors": "bash scripts/check_generated.sh vectors",

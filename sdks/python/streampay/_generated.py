@@ -401,6 +401,14 @@ class StreamError(IntEnum):
     MIGRATIONRECORDMISMATCH = 153
     MIGRATIONEXPORTORDERVIOLATION = 154
     MIGRATIONPAGETOOLARGE = 155
+    SWAPNOTFOUND = 156
+    SWAPALREADYACTIVE = 157
+    SWAPINCOMPATIBLESTREAMS = 158
+    SWAPNOTPROPOSED = 159
+    SWAPPROPOSALEXPIRED = 160
+    SWAPNOTCOUNTERPARTY = 161
+    SWAPALREADYUNWOUND = 162
+    SWAPINVARIANTVIOLATION = 163
 
 
 CONTRACT_ERROR_NAMES: Final[dict[int, str]] = {
@@ -559,6 +567,14 @@ CONTRACT_ERROR_NAMES: Final[dict[int, str]] = {
     153: 'MigrationRecordMismatch',
     154: 'MigrationExportOrderViolation',
     155: 'MigrationPageTooLarge',
+    156: 'SwapNotFound',
+    157: 'SwapAlreadyActive',
+    158: 'SwapIncompatibleStreams',
+    159: 'SwapNotProposed',
+    160: 'SwapProposalExpired',
+    161: 'SwapNotCounterparty',
+    162: 'SwapAlreadyUnwound',
+    163: 'SwapInvariantViolation',
 }
 
 

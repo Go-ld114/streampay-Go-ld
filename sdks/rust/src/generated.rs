@@ -1390,6 +1390,14 @@ pub enum StreamError {
     MigrationRecordMismatch = 153,
     MigrationExportOrderViolation = 154,
     MigrationPageTooLarge = 155,
+    SwapNotFound = 156,
+    SwapAlreadyActive = 157,
+    SwapIncompatibleStreams = 158,
+    SwapNotProposed = 159,
+    SwapProposalExpired = 160,
+    SwapNotCounterparty = 161,
+    SwapAlreadyUnwound = 162,
+    SwapInvariantViolation = 163,
 }
 
 impl StreamError {
@@ -1549,6 +1557,14 @@ impl StreamError {
         Self::MigrationRecordMismatch,
         Self::MigrationExportOrderViolation,
         Self::MigrationPageTooLarge,
+        Self::SwapNotFound,
+        Self::SwapAlreadyActive,
+        Self::SwapIncompatibleStreams,
+        Self::SwapNotProposed,
+        Self::SwapProposalExpired,
+        Self::SwapNotCounterparty,
+        Self::SwapAlreadyUnwound,
+        Self::SwapInvariantViolation,
     ];
 
     /// The on-chain contract error code.
@@ -1714,6 +1730,14 @@ impl StreamError {
             Self::MigrationRecordMismatch => "MigrationRecordMismatch",
             Self::MigrationExportOrderViolation => "MigrationExportOrderViolation",
             Self::MigrationPageTooLarge => "MigrationPageTooLarge",
+            Self::SwapNotFound => "SwapNotFound",
+            Self::SwapAlreadyActive => "SwapAlreadyActive",
+            Self::SwapIncompatibleStreams => "SwapIncompatibleStreams",
+            Self::SwapNotProposed => "SwapNotProposed",
+            Self::SwapProposalExpired => "SwapProposalExpired",
+            Self::SwapNotCounterparty => "SwapNotCounterparty",
+            Self::SwapAlreadyUnwound => "SwapAlreadyUnwound",
+            Self::SwapInvariantViolation => "SwapInvariantViolation",
         }
     }
 
@@ -1875,6 +1899,14 @@ impl StreamError {
             153 => Some(Self::MigrationRecordMismatch),
             154 => Some(Self::MigrationExportOrderViolation),
             155 => Some(Self::MigrationPageTooLarge),
+            156 => Some(Self::SwapNotFound),
+            157 => Some(Self::SwapAlreadyActive),
+            158 => Some(Self::SwapIncompatibleStreams),
+            159 => Some(Self::SwapNotProposed),
+            160 => Some(Self::SwapProposalExpired),
+            161 => Some(Self::SwapNotCounterparty),
+            162 => Some(Self::SwapAlreadyUnwound),
+            163 => Some(Self::SwapInvariantViolation),
             _ => None,
         }
     }

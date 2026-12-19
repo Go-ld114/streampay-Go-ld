@@ -11,6 +11,7 @@ is derived from the contract's own sources.
 | TypeScript client | [`typescript/`](./typescript) (workspace / `npm pack` only, not on npm) | shipped |
 | Rust client (read-only) | [`rust/`](./rust) (crates.io workspace only, not published) | shipped |
 | Python clients | [`python/`](./python) (`streampay` + `streampay_readonly`, no third-party runtime dependency) | shipped |
+| Go client | [`go/`](./go) (core + admin, no third-party runtime dependency) | shipped |
 | Cross-SDK live conformance | [`conformance/`](./conformance) | shipped |
 | Mobile (UniFFI Kotlin/Swift) | [`mobile/`](./mobile) | shipped |
 
@@ -34,10 +35,12 @@ sdks/
   generator/emit_python.py        IR -> python/streampay/_generated.py
   generator/emit_python_readonly.py
                                   IR -> python/src/streampay/_generated.py
+  generator/emit_go.py            IR -> go/streampay/generated.go (core + admin clients)
   typescript/                     generated bindings + runtime + tests
   rust/                           generated read-only crate + conformance decoder
   python/streampay/               main RPC client + vector decoder
   python/src/streampay/           generated read-only client, installed as streampay_readonly
+  go/                             generated core + admin client, runtime, vector conformance
   conformance/                    orchestrator, live sandbox, lifecycle tests
   mobile/                         UniFFI UDL, Rust core, Kotlin/Swift smoke
   Makefile                        spec / check / vectors / rust / conformance
@@ -95,9 +98,10 @@ Regenerate the catalog whenever the contract's error enum changes.
 `generator/emit_<language>.py` whose package directory exists. Today that is
 `emit_typescript.py` (writing `typescript/src/generated.ts` and
 `typescript/src/methods.ts`), `emit_rust.py` (writing `rust/src/generated.rs`),
-`emit_python.py` (writing `python/streampay/_generated.py`), and
-`emit_python_readonly.py` (writing `python/src/streampay/_generated.py`); the
-`--check` gate fails when any output differs from the generator. Generated files carry
+`emit_python.py` (writing `python/streampay/_generated.py`),
+`emit_python_readonly.py` (writing `python/src/streampay/_generated.py`), and
+`emit_go.py` (writing `go/streampay/generated.go`); the `--check` gate fails
+when any output differs from the generator. Generated files carry
 the spec fingerprint in their header; add behaviour in `client.ts` /
 `events.ts` / `lib.rs` / the Python runtime modules, not in generated files.
 
@@ -108,6 +112,7 @@ make -C sdks check         # guard + tests + "regeneration is a no-op"
 make -C sdks test          # TypeScript typecheck + tests, incl. every vector
 make -C sdks test-python   # install both Python clients + run their tests
 make -C sdks test-rust     # Rust conformance vectors + doctests
+make -C sdks test-go       # Go vet + unit/vector conformance tests + example build
 ```
 
 ## Rust client (read-only)
@@ -147,6 +152,14 @@ Use `streampay_readonly.decode_stream_pay_event(xdr, contract_id)` for
 contract-bound typed events. Canonical dictionaries encode integers as decimal
 strings. See [`python/README.md`](./python/README.md) for both APIs, conformance,
 wheel building and publishing.
+
+## Go client
+
+`sdks/go` is a generated, dependency-free Go client covering both post-split
+contracts (`CoreClient` + `AdminClient`), with typed request/response structs,
+`*big.Int` i128 amounts, and typed contract errors (unknown codes map to
+`UnknownContractError`, never a panic). `go test ./...` decodes every shared
+vector in `sdks/vectors/`. See [`go/README.md`](./go/README.md).
 
 ## Conformance vectors
 

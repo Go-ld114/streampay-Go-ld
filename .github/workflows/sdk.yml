@@ -118,6 +118,29 @@ jobs:
       - name: npm pack dry run
         run: npm pack --dry-run
 
+  go:
+    name: Go SDK — vet / tests / vector conformance / example build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdks/go
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go unit tests + shared vector conformance
+        run: go test ./...
+
+      - name: Compile testnet example
+        run: go build ./...
+
   conformance:
     name: Cross-SDK conformance — TypeScript / Rust / Python
     runs-on: ubuntu-latest

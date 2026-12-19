@@ -10,6 +10,11 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Go SDK (#815): generated `sdks/go` client from `sdks/spec/streampay.spec.json`
+  via `sdks/generator/emit_go.py`, covering core and admin contracts with
+  contract-id routing, typed request/response structs, `*big.Int` i128 amounts,
+  typed/forward-compatible contract errors, dependency-free XDR runtime, shared
+  vector conformance tests, generator tests, CI gate and README/parity docs.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.

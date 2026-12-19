@@ -13,11 +13,14 @@ builds the expected operation for each duration fixture.
 This repository has two TypeScript operation-building clients in this matrix:
 the frontend and `streampay-cli`. The generated TypeScript client in
 `sdks/typescript` is a third caller that is not yet in this matrix; it is
-checked against the shared conformance vectors in `sdks/vectors` instead.
+checked against the shared conformance vectors in `sdks/vectors` instead. The
+generated Go client (`sdks/go`, issue #815) is also checked against the shared
+vectors (`go test ./...` in CI); it covers both the core and admin contracts,
+with `*big.Int` for i128/u128 and forward-compatible unknown contract errors.
 Wiring it into these fixtures belongs with deciding which caller migrates
 onto it.
 
-Error classification parity across the TypeScript, Rust, Python, and React
+Error classification parity across the TypeScript, Rust, Python, Go, and React
 SDKs and the CLI is covered separately: every contract code and synthetic
 transport error maps to one category/retryable/hint/machineCode in
 [`ERROR_TAXONOMY.md`](ERROR_TAXONOMY.md) (fixture

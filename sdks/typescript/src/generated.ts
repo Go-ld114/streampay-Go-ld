@@ -7955,7 +7955,15 @@ export type StreamErrorName =
   | "MigrationSourceNotFinalized"
   | "MigrationRecordMismatch"
   | "MigrationExportOrderViolation"
-  | "MigrationPageTooLarge";
+  | "MigrationPageTooLarge"
+  | "SwapNotFound"
+  | "SwapAlreadyActive"
+  | "SwapIncompatibleStreams"
+  | "SwapNotProposed"
+  | "SwapProposalExpired"
+  | "SwapNotCounterparty"
+  | "SwapAlreadyUnwound"
+  | "SwapInvariantViolation";
 
 export const CONTRACT_ERRORS: Readonly<Record<number, StreamErrorName>> = {
   1: "StreamNotFound",
@@ -8113,6 +8121,14 @@ export const CONTRACT_ERRORS: Readonly<Record<number, StreamErrorName>> = {
   153: "MigrationRecordMismatch",
   154: "MigrationExportOrderViolation",
   155: "MigrationPageTooLarge",
+  156: "SwapNotFound",
+  157: "SwapAlreadyActive",
+  158: "SwapIncompatibleStreams",
+  159: "SwapNotProposed",
+  160: "SwapProposalExpired",
+  161: "SwapNotCounterparty",
+  162: "SwapAlreadyUnwound",
+  163: "SwapInvariantViolation",
 };
 
 export function contractErrorName(code: number): StreamErrorName | undefined {

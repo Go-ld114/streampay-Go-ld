@@ -323,6 +323,14 @@ class StreamError(IntEnum):
     MigrationRecordMismatch = 153
     MigrationExportOrderViolation = 154
     MigrationPageTooLarge = 155
+    SwapNotFound = 156
+    SwapAlreadyActive = 157
+    SwapIncompatibleStreams = 158
+    SwapNotProposed = 159
+    SwapProposalExpired = 160
+    SwapNotCounterparty = 161
+    SwapAlreadyUnwound = 162
+    SwapInvariantViolation = 163
 
     @classmethod
     def from_code(cls, code: int) -> StreamError | int:
