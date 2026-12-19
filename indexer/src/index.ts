@@ -81,8 +81,8 @@ import {
 import { SqliteChatStore } from "./integrations/chat/store.js";
 import { SlackClient, DiscordClient } from "./integrations/chat/clients.js";
 import { registerChatRoutes, type ChatRoutesConfig } from "./integrations/chat/http.js";
-import { deliverAlertEvent } from "./integrations/chat/delivery.js";
-import { chatAlertEventFromEvent, storeChatLookup } from "./integrations/chat/events.js";
+import { wireChatAlertDelivery } from "./integrations/chat/wiring.js";
+import { storeChatLookup } from "./integrations/chat/events.js";
 import { SlidingWindowRateLimiter } from "./integrations/chat/commands.js";
 import { StatusService, RateLimiter } from "./status/service.js";
 import { registerStatusRoutes } from "./status/http.js";
@@ -2206,27 +2206,12 @@ export async function run(): Promise<void> {
     };
     if (!slackSigningSecret) console.warn("[indexer] SLACK_SIGNING_SECRET is unset: Slack routes are disabled");
     if (!discordPublicKey) console.warn("[indexer] DISCORD_PUBLIC_KEY is unset: Discord routes are disabled");
-    const chatClients = { slack: slackClient, discord: discordClient };
-    store.on("event", (event: DecodedEvent) => {
-      try {
-        const alert = chatAlertEventFromEvent(
-          event,
-          event.streamId ? store.getStream(event.streamId) : undefined,
-        );
-        if (!alert) return;
-        void deliverAlertEvent({ event: alert, store: chatStore, clients: chatClients, now: Date.now }).catch(
-          (error: unknown) =>
-            console.error(
-              "[indexer] chat alert delivery failed:",
-              error instanceof Error ? error.message : String(error),
-            ),
-        );
-      } catch (error) {
-        console.error(
-          "[indexer] chat alert mapping failed:",
-          error instanceof Error ? error.message : String(error),
-        );
-      }
+    wireChatAlertDelivery(store, {
+      chatStore,
+      clients: { slack: slackClient, discord: discordClient },
+      now: Date.now,
+      onError: (message, error) =>
+        console.error(message, error instanceof Error ? error.message : String(error)),
     });
   }
 
