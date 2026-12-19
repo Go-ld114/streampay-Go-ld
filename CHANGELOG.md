@@ -10,6 +10,13 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Payroll run lifecycle (#779): draft → validated → approved → executing →
+  completed/partially-failed with guarded transitions, line-level validation
+  reusing `lib/stream-validation.ts` and `lib/batch.ts`, per-asset bigint
+  totals, chunked idempotent execution with per-line outcomes and resume that
+  never double-pays, conflict-safe claims, retry-failed-only, CSV/JSON run
+  report export and a run detail component. Frontend-storage persistence with
+  privacy/visibility trade-offs documented in `docs/PAYROLL_RUNS.md`.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.
