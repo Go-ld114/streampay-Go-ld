@@ -10,6 +10,14 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Slack and Discord payroll alert apps (#812): shared alert formatter
+  (truncated addresses, opt-in amounts, bounded batch summaries), per-channel
+  routing with event/sender/recipient filters, outbox-idempotency dedupe,
+  encrypted workspace credentials and uninstall revocation, signed Slack
+  (`v0` HMAC + timestamp window) and Discord (Ed25519) interaction handlers
+  with replay rejection, read-only scoped slash commands, sliding-window rate
+  limits, platform failure handling (429 backoff, deleted channel disable,
+  token revocation), manifests and docs in `docs/INTEGRATIONS_CHAT.md`.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.
