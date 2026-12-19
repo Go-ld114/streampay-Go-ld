@@ -15,7 +15,9 @@ export function bearerMatches(
   const header = headers.authorization ?? headers.Authorization;
   const raw = Array.isArray(header) ? header[0] : header;
   if (!raw) return false;
-  const actual = Buffer.from(raw.trim(), "utf8");
-  const expected = Buffer.from(`Bearer ${token}`, "utf8");
+  const match = /^Bearer[ \t]+(\S.*)$/i.exec(raw.trim());
+  if (!match) return false;
+  const actual = Buffer.from(match[1], "utf8");
+  const expected = Buffer.from(token, "utf8");
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }

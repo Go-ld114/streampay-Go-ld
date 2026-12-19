@@ -97,11 +97,11 @@ same admin token and constant-time check used by the status admin routes
 | Method and path | Purpose |
 |---|---|
 | `GET /api/integrations/chat/workspaces/:workspaceId/channels` | Lists channel routes for the workspace. |
-| `POST /api/integrations/chat/workspaces/:workspaceId/channels` | Creates a channel route. Body: `{ "channelId": "C1", "eventTypes": ["stream_created"], "senders": ["G…"], "recipients": [] }` (or snake_case `channel_id` / `event_types`). Optional `id` must match `[A-Za-z0-9_-]{1,64}`. Returns 201 `{ route }`. Revoked workspaces get 409. |
+| `POST /api/integrations/chat/workspaces/:workspaceId/channels` | Creates a channel route. Body: `{ "channelId": "C1", "eventTypes": ["stream_created"], "senders": ["G…"], "recipients": [] }` (or snake_case `channel_id` / `event_types`). Optional `id` must match `[A-Za-z0-9_-]{1,64}`. Returns 201 `{ route }`. One route per channel (`409 channel_route_exists` for a second route on the same channel). Revoked workspaces get 409 on create and update. |
 | `PATCH /api/integrations/chat/workspaces/:workspaceId/channels/:routeId` | Updates `eventTypes`, `senders`, `recipients`, and/or `status` (`active`/`disabled`, optional `reason`). Route must belong to the workspace (404 otherwise). |
 | `DELETE /api/integrations/chat/workspaces/:workspaceId/channels/:routeId` | Removes the channel route. |
 | `GET /api/integrations/chat/workspaces/:workspaceId/linked-addresses` | Returns `{ workspace_id, linked_addresses, show_amounts }`. |
-| `PUT /api/integrations/chat/workspaces/:workspaceId/linked-addresses` | Sets `linkedAddresses` (array of valid Stellar addresses, max 100, trimmed and de-duplicated/sorted) and/or `showAmounts` (boolean, explicit opt-in to show amounts in chat). |
+| `PUT /api/integrations/chat/workspaces/:workspaceId/linked-addresses` | Sets `linkedAddresses` (array of valid Stellar addresses, max 100, trimmed and de-duplicated/sorted) and/or `showAmounts` (boolean, explicit opt-in to show amounts in chat). Revoked workspaces get 409. |
 
 Event types are limited to `stream_created`, `withdrawal`, `cancelled`,
 `paused`, `low_runway`. Address filters and linked addresses must match

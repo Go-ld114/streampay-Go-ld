@@ -594,6 +594,9 @@ describe("mounted chat routes and status routes", () => {
       });
       assert.equal(wrongToken.status, 401, `${method} ${url} with wrong token`);
     }
+    // The Bearer scheme is case-insensitive, per RFC 6750.
+    const lowerScheme = await fetch(channelsUrl, { headers: { authorization: "bearer status-admin" } });
+    assert.equal(lowerScheme.status, 200);
 
     // Linked-address settings.
     const initialLinks = await fetch(linksUrl, { headers: admin });
@@ -630,8 +633,11 @@ describe("mounted chat routes and status routes", () => {
     for (const bad of [
       { linkedAddresses: ["not-an-address"] },
       { linkedAddresses: "GAAA" },
+      { linkedAddresses: null, showAmounts: true },
       { showAmounts: "yes" },
+      { showAmounts: null },
       {},
+      [],
     ]) {
       const res = await fetch(linksUrl, {
         method: "PUT",
@@ -650,7 +656,10 @@ describe("mounted chat routes and status routes", () => {
     const badBodies = [
       {},
       { channelId: "C1", eventTypes: ["bogus"] },
+      { channelId: "C1", eventTypes: null },
+      { channelId: "C1", senders: null },
       { channelId: "C1", senders: ["not-an-address"] },
+      { channelId: "C 1" },
       { channelId: "C1", id: "../escape" },
     ];
     for (const bad of badBodies) {
@@ -692,6 +701,15 @@ describe("mounted chat routes and status routes", () => {
     });
     assert.equal(duplicateId.status, 409);
 
+    // A second route for the same channel would double-post; reject it.
+    const duplicateChannel = await fetch(channelsUrl, {
+      method: "POST",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ id: "route-other", channelId: "C-setup" }),
+    });
+    assert.equal(duplicateChannel.status, 409);
+    assert.equal(((await duplicateChannel.json()) as { error: string }).error, "channel_route_exists");
+
     const listed = await fetch(channelsUrl, { headers: admin });
     assert.equal(listed.status, 200);
     const listedBody = (await listed.json()) as { channels: { id: string; channel_id: string }[] };
@@ -716,6 +734,16 @@ describe("mounted chat routes and status routes", () => {
       body: JSON.stringify({ status: "paused" }),
     });
     assert.equal(badStatus.status, 400);
+
+    // Empty PATCH and explicit null fields are validation errors, not no-ops.
+    for (const bad of [{}, { eventTypes: null }, { senders: null }, { recipients: "GAAA" }]) {
+      const res = await fetch(`${channelsUrl}/route-payroll`, {
+        method: "PATCH",
+        headers: jsonHeaders(admin),
+        body: JSON.stringify(bad),
+      });
+      assert.equal(res.status, 400, `bad patch ${JSON.stringify(bad)}`);
+    }
 
     const patched = await fetch(`${channelsUrl}/route-payroll`, {
       method: "PATCH",
@@ -756,6 +784,12 @@ describe("mounted chat routes and status routes", () => {
     assert.equal(deleteAgain.status, 404);
 
     // Uninstall uses the same admin token as the status admin routes.
+    const uninstallBlank = await fetch(`${base}/api/integrations/slack/uninstall`, {
+      method: "POST",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ team_id: "   " }),
+    });
+    assert.equal(uninstallBlank.status, 400);
     const uninstallWrong = await fetch(`${base}/api/integrations/slack/uninstall`, {
       method: "POST",
       headers: jsonHeaders({ authorization: "Bearer chat-admin" }),
@@ -770,12 +804,18 @@ describe("mounted chat routes and status routes", () => {
     assert.equal(uninstall.status, 200);
     assert.equal(chatStore.getWorkspace("slack-T2")?.status, "revoked");
 
-    // A revoked workspace cannot get new channel routes.
+    // A revoked workspace cannot get new channel routes or linked-address changes.
     const onRevoked = await fetch(channelsUrl, {
       method: "POST",
       headers: jsonHeaders(admin),
       body: JSON.stringify({ channelId: "C-late" }),
     });
     assert.equal(onRevoked.status, 409);
+    const linksOnRevoked = await fetch(linksUrl, {
+      method: "PUT",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ linkedAddresses: [] }),
+    });
+    assert.equal(linksOnRevoked.status, 409);
   });
 });

@@ -147,9 +147,30 @@ const CHAT_ALERT_TYPES: ReadonlySet<string> = new Set([
 ]);
 const LINKED_ADDRESS_RE = /^[GCB][A-Z2-7]{55}$/;
 const ROUTE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const CHANNEL_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 const MAX_LIST_ITEMS = 100;
 
 type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+/** Reads a camelCase field, falling back to its snake_case alias. */
+function pick(body: Record<string, unknown>, camel: string, snake: string): unknown {
+  return hasOwn(body, camel) ? body[camel] : body[snake];
+}
+
+/** Request bodies must be plain JSON objects; arrays and primitives become {}. */
+function asRecord(raw: unknown): Record<string, unknown> {
+  return raw !== null && typeof raw === "object" && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+}
+
+function fail(res: express.Response, status: number, error: string): void {
+  res.status(status).json({ error });
+}
 
 function parseEventTypes(raw: unknown): ParseResult<ChatAlertType[]> {
   if (!Array.isArray(raw)) return { ok: false, error: "eventTypes must be an array" };
@@ -157,22 +178,26 @@ function parseEventTypes(raw: unknown): ParseResult<ChatAlertType[]> {
   const out: ChatAlertType[] = [];
   for (const item of raw) {
     if (typeof item !== "string" || !CHAT_ALERT_TYPES.has(item)) {
-      return { ok: false, error: `unsupported event type: ${String(item)}` };
+      return { ok: false, error: "unsupported event type" };
     }
     if (!out.includes(item as ChatAlertType)) out.push(item as ChatAlertType);
   }
   return { ok: true, value: out };
 }
 
-function parseAddressFilters(raw: unknown): ParseResult<string[]> {
-  if (!Array.isArray(raw)) return { ok: false, error: "address filters must be arrays" };
-  if (raw.length > MAX_LIST_ITEMS) return { ok: false, error: "too many address filters" };
+function parseAddresses(raw: unknown, field: string): ParseResult<string[]> {
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: `${field} must be an array of valid Stellar addresses` };
+  }
+  if (raw.length > MAX_LIST_ITEMS) {
+    return { ok: false, error: `too many ${field} (max ${MAX_LIST_ITEMS})` };
+  }
   const out: string[] = [];
   for (const item of raw) {
-    if (typeof item !== "string" || !LINKED_ADDRESS_RE.test(item.trim())) {
-      return { ok: false, error: "invalid Stellar address in filter" };
+    const address = typeof item === "string" ? item.trim() : "";
+    if (!LINKED_ADDRESS_RE.test(address)) {
+      return { ok: false, error: `${field} contains an invalid Stellar address` };
     }
-    const address = item.trim();
     if (!out.includes(address)) out.push(address);
   }
   return { ok: true, value: out };
@@ -210,16 +235,24 @@ function registerWorkspaceAdminRoutes(app: express.Express, config: ChatRoutesCo
   const now = config.now ?? Date.now;
   const authorize = (req: express.Request, res: express.Response): boolean => {
     if (bearerMatches(req.headers, config.adminToken)) return true;
-    res.status(401).json({ error: "unauthorized" });
+    fail(res, 401, "unauthorized");
     return false;
   };
-  const loadWorkspace = (workspaceId: string, res: express.Response) => {
-    const workspace = config.store.getWorkspace(workspaceId);
+  const loadWorkspace = (req: express.Request, res: express.Response) => {
+    const workspace = config.store.getWorkspace(String(req.params.workspaceId ?? ""));
     if (!workspace) {
-      res.status(404).json({ error: "workspace_not_found" });
+      fail(res, 404, "workspace_not_found");
       return null;
     }
     return workspace;
+  };
+  const loadRoute = (req: express.Request, workspaceId: string, res: express.Response) => {
+    const route = config.store.getRoute(String(req.params.routeId ?? ""));
+    if (!route || route.workspaceId !== workspaceId) {
+      fail(res, 404, "route_not_found");
+      return null;
+    }
+    return route;
   };
   const linksView = (workspace: { id: string; linkedAddresses: string[]; showAmounts: boolean }) => ({
     workspace_id: workspace.id,
@@ -229,7 +262,7 @@ function registerWorkspaceAdminRoutes(app: express.Express, config: ChatRoutesCo
 
   router.get("/workspaces/:workspaceId/channels", (req, res) => {
     if (!authorize(req, res)) return;
-    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    const workspace = loadWorkspace(req, res);
     if (!workspace) return;
     res.status(200).json({
       workspace_id: workspace.id,
@@ -239,60 +272,42 @@ function registerWorkspaceAdminRoutes(app: express.Express, config: ChatRoutesCo
 
   router.post("/workspaces/:workspaceId/channels", (req, res) => {
     if (!authorize(req, res)) return;
-    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    const workspace = loadWorkspace(req, res);
     if (!workspace) return;
-    if (workspace.status !== "active") {
-      res.status(409).json({ error: "workspace_revoked" });
-      return;
+    if (workspace.status !== "active") return fail(res, 409, "workspace_revoked");
+    const body = asRecord(req.body);
+
+    const rawChannelId = pick(body, "channelId", "channel_id");
+    const channelId = typeof rawChannelId === "string" ? rawChannelId.trim() : "";
+    if (!CHANNEL_ID_RE.test(channelId)) {
+      return fail(res, 400, "channelId must match [A-Za-z0-9_.:-]{1,100}");
     }
-    const body = (req.body ?? {}) as {
-      id?: unknown;
-      channelId?: unknown;
-      channel_id?: unknown;
-      eventTypes?: unknown;
-      event_types?: unknown;
-      senders?: unknown;
-      recipients?: unknown;
-    };
-    const channelId =
-      typeof body.channelId === "string"
-        ? body.channelId.trim()
-        : typeof body.channel_id === "string"
-          ? body.channel_id.trim()
-          : "";
-    if (!channelId || channelId.length > 100) {
-      res.status(400).json({ error: "channelId must be a non-empty string of at most 100 characters" });
-      return;
+    // One route per channel prevents duplicate posts for the same event.
+    if (config.store.listRoutes(workspace.id).some((route) => route.channelId === channelId)) {
+      return fail(res, 409, "channel_route_exists");
     }
+
     let id: string;
-    if (body.id !== undefined) {
+    if (hasOwn(body, "id")) {
       if (typeof body.id !== "string" || !ROUTE_ID_RE.test(body.id)) {
-        res.status(400).json({ error: "id must match [A-Za-z0-9_-]{1,64}" });
-        return;
+        return fail(res, 400, "id must match [A-Za-z0-9_-]{1,64}");
       }
-      if (config.store.getRoute(body.id)) {
-        res.status(409).json({ error: "route_exists" });
-        return;
-      }
+      if (config.store.getRoute(body.id)) return fail(res, 409, "route_exists");
       id = body.id;
     } else {
-      id = `route-${randomBytes(6).toString("hex")}`;
+      do {
+        id = `route-${randomBytes(6).toString("hex")}`;
+      } while (config.store.getRoute(id));
     }
-    const eventTypes = parseEventTypes(body.eventTypes ?? body.event_types ?? []);
-    if (!eventTypes.ok) {
-      res.status(400).json({ error: eventTypes.error });
-      return;
-    }
-    const senders = parseAddressFilters(body.senders ?? []);
-    if (!senders.ok) {
-      res.status(400).json({ error: senders.error });
-      return;
-    }
-    const recipients = parseAddressFilters(body.recipients ?? []);
-    if (!recipients.ok) {
-      res.status(400).json({ error: recipients.error });
-      return;
-    }
+
+    const rawEventTypes = pick(body, "eventTypes", "event_types");
+    const eventTypes = parseEventTypes(rawEventTypes === undefined ? [] : rawEventTypes);
+    if (!eventTypes.ok) return fail(res, 400, eventTypes.error);
+    const senders = parseAddresses(body.senders === undefined ? [] : body.senders, "senders");
+    if (!senders.ok) return fail(res, 400, senders.error);
+    const recipients = parseAddresses(body.recipients === undefined ? [] : body.recipients, "recipients");
+    if (!recipients.ok) return fail(res, 400, recipients.error);
+
     const route: ChatChannelRoute = {
       id,
       workspaceId: workspace.id,
@@ -310,140 +325,107 @@ function registerWorkspaceAdminRoutes(app: express.Express, config: ChatRoutesCo
 
   router.patch("/workspaces/:workspaceId/channels/:routeId", (req, res) => {
     if (!authorize(req, res)) return;
-    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    const workspace = loadWorkspace(req, res);
     if (!workspace) return;
-    const route = config.store.getRoute(String(req.params.routeId ?? ""));
-    if (!route || route.workspaceId !== workspace.id) {
-      res.status(404).json({ error: "route_not_found" });
-      return;
+    const route = loadRoute(req, workspace.id, res);
+    if (!route) return;
+    if (workspace.status !== "active") return fail(res, 409, "workspace_revoked");
+    const body = asRecord(req.body);
+    const rawEventTypes = pick(body, "eventTypes", "event_types");
+    if (
+      rawEventTypes === undefined &&
+      body.senders === undefined &&
+      body.recipients === undefined &&
+      body.status === undefined
+    ) {
+      return fail(res, 400, "at least one of eventTypes, senders, recipients, status is required");
     }
-    if (workspace.status !== "active") {
-      res.status(409).json({ error: "workspace_revoked" });
-      return;
-    }
-    const body = (req.body ?? {}) as {
-      eventTypes?: unknown;
-      event_types?: unknown;
-      senders?: unknown;
-      recipients?: unknown;
-      status?: unknown;
-      reason?: unknown;
-    };
-    const rawEventTypes = body.eventTypes ?? body.event_types;
+
     let eventTypes = route.eventTypes;
     if (rawEventTypes !== undefined) {
       const parsed = parseEventTypes(rawEventTypes);
-      if (!parsed.ok) {
-        res.status(400).json({ error: parsed.error });
-        return;
-      }
+      if (!parsed.ok) return fail(res, 400, parsed.error);
       eventTypes = parsed.value;
     }
     let senders = route.senders;
     if (body.senders !== undefined) {
-      const parsed = parseAddressFilters(body.senders);
-      if (!parsed.ok) {
-        res.status(400).json({ error: parsed.error });
-        return;
-      }
+      const parsed = parseAddresses(body.senders, "senders");
+      if (!parsed.ok) return fail(res, 400, parsed.error);
       senders = parsed.value;
     }
     let recipients = route.recipients;
     if (body.recipients !== undefined) {
-      const parsed = parseAddressFilters(body.recipients);
-      if (!parsed.ok) {
-        res.status(400).json({ error: parsed.error });
-        return;
-      }
+      const parsed = parseAddresses(body.recipients, "recipients");
+      if (!parsed.ok) return fail(res, 400, parsed.error);
       recipients = parsed.value;
     }
     let status = route.status;
     if (body.status !== undefined) {
       if (body.status !== "active" && body.status !== "disabled") {
-        res.status(400).json({ error: "status must be active or disabled" });
-        return;
+        return fail(res, 400, "status must be active or disabled");
       }
       status = body.status;
     }
+
     const updated: ChatChannelRoute = {
       ...route,
       eventTypes,
       senders,
       recipients,
       status,
-      ...(status === "disabled"
-        ? {
-            disabledReason:
-              typeof body.reason === "string" && body.reason.trim() !== ""
-                ? body.reason.trim().slice(0, 200)
-                : route.disabledReason ?? "disabled by operator",
-          }
-        : { disabledReason: undefined }),
       updatedAt: new Date(now()).toISOString(),
     };
-    if (updated.disabledReason === undefined) delete updated.disabledReason;
+    if (status === "disabled") {
+      const reason = typeof body.reason === "string" ? body.reason.trim().slice(0, 200) : "";
+      updated.disabledReason = reason || route.disabledReason || "disabled by operator";
+    } else {
+      delete updated.disabledReason;
+    }
     config.store.addRoute(updated);
     res.status(200).json({ route: routeView(updated) });
   });
 
   router.delete("/workspaces/:workspaceId/channels/:routeId", (req, res) => {
     if (!authorize(req, res)) return;
-    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    const workspace = loadWorkspace(req, res);
     if (!workspace) return;
-    const route = config.store.getRoute(String(req.params.routeId ?? ""));
-    if (!route || route.workspaceId !== workspace.id) {
-      res.status(404).json({ error: "route_not_found" });
-      return;
-    }
+    const route = loadRoute(req, workspace.id, res);
+    if (!route) return;
     config.store.deleteRoute(route.id);
     res.status(200).json({ ok: true, removed: true });
   });
 
   router.get("/workspaces/:workspaceId/linked-addresses", (req, res) => {
     if (!authorize(req, res)) return;
-    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    const workspace = loadWorkspace(req, res);
     if (!workspace) return;
     res.status(200).json(linksView(workspace));
   });
 
   router.put("/workspaces/:workspaceId/linked-addresses", (req, res) => {
     if (!authorize(req, res)) return;
-    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    const workspace = loadWorkspace(req, res);
     if (!workspace) return;
-    const body = (req.body ?? {}) as {
-      linkedAddresses?: unknown;
-      linked_addresses?: unknown;
-      showAmounts?: unknown;
-      show_amounts?: unknown;
-    };
-    const rawLinked = body.linkedAddresses ?? body.linked_addresses;
-    const rawShow = body.showAmounts ?? body.show_amounts;
-    if (rawLinked === undefined && rawShow === undefined) {
-      res.status(400).json({ error: "linkedAddresses or showAmounts is required" });
-      return;
-    }
+    if (workspace.status !== "active") return fail(res, 409, "workspace_revoked");
+    const body = asRecord(req.body);
+    const hasLinked = hasOwn(body, "linkedAddresses") || hasOwn(body, "linked_addresses");
+    const hasShow = hasOwn(body, "showAmounts") || hasOwn(body, "show_amounts");
+    if (!hasLinked && !hasShow) return fail(res, 400, "linkedAddresses or showAmounts is required");
+
     const settings: { linkedAddresses?: string[]; showAmounts?: boolean } = {};
-    if (rawLinked !== undefined) {
-      const parsed = parseAddressFilters(rawLinked);
-      if (!parsed.ok) {
-        res.status(400).json({ error: parsed.error });
-        return;
-      }
+    if (hasLinked) {
+      const parsed = parseAddresses(pick(body, "linkedAddresses", "linked_addresses"), "linkedAddresses");
+      if (!parsed.ok) return fail(res, 400, parsed.error);
       settings.linkedAddresses = parsed.value;
     }
-    if (rawShow !== undefined) {
-      if (typeof rawShow !== "boolean") {
-        res.status(400).json({ error: "showAmounts must be a boolean" });
-        return;
-      }
+    if (hasShow) {
+      const rawShow = pick(body, "showAmounts", "show_amounts");
+      if (typeof rawShow !== "boolean") return fail(res, 400, "showAmounts must be a boolean");
       settings.showAmounts = rawShow;
     }
     config.store.setWorkspaceLinks(workspace.id, settings);
     const updated = config.store.getWorkspace(workspace.id);
-    if (!updated) {
-      res.status(404).json({ error: "workspace_not_found" });
-      return;
-    }
+    if (!updated) return fail(res, 404, "workspace_not_found");
     res.status(200).json(linksView(updated));
   });
 
@@ -453,7 +435,6 @@ function registerWorkspaceAdminRoutes(app: express.Express, config: ChatRoutesCo
 export function registerChatRoutes(app: express.Express, config: ChatRoutesConfig): void {
   const now = config.now ?? Date.now;
   const rateLimiter = config.rateLimiter ?? new SlidingWindowRateLimiter(10, 60_000, now);
-  const adminToken = config.adminToken;
 
   const run = (handler: (req: express.Request, res: express.Response) => Promise<void> | void) =>
     (req: express.Request, res: express.Response): void => {
@@ -547,17 +528,12 @@ export function registerChatRoutes(app: express.Express, config: ChatRoutesConfi
     router.post(
       "/uninstall",
       run(async (req, res) => {
-        if (!bearerMatches(req.headers, adminToken)) {
+        if (!bearerMatches(req.headers, config.adminToken)) {
           res.status(401).json({ error: "unauthorized" });
           return;
         }
-        const body = (req.body ?? {}) as { team_id?: unknown; teamId?: unknown };
-        const teamId =
-          typeof body.team_id === "string"
-            ? body.team_id
-            : typeof body.teamId === "string"
-              ? body.teamId
-              : "";
+        const rawTeamId = pick(asRecord(req.body), "team_id", "teamId");
+        const teamId = typeof rawTeamId === "string" ? rawTeamId.trim() : "";
         if (!teamId) {
           res.status(400).json({ error: "missing_team_id" });
           return;
@@ -668,17 +644,12 @@ export function registerChatRoutes(app: express.Express, config: ChatRoutesConfi
     router.post(
       "/uninstall",
       run(async (req, res) => {
-        if (!bearerMatches(req.headers, adminToken)) {
+        if (!bearerMatches(req.headers, config.adminToken)) {
           res.status(401).json({ error: "unauthorized" });
           return;
         }
-        const body = (req.body ?? {}) as { guild_id?: unknown; guildId?: unknown };
-        const guildId =
-          typeof body.guild_id === "string"
-            ? body.guild_id
-            : typeof body.guildId === "string"
-              ? body.guildId
-              : "";
+        const rawGuildId = pick(asRecord(req.body), "guild_id", "guildId");
+        const guildId = typeof rawGuildId === "string" ? rawGuildId.trim() : "";
         if (!guildId) {
           res.status(400).json({ error: "missing_guild_id" });
           return;
