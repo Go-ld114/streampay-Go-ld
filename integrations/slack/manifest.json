@@ -1,0 +1,34 @@
+{
+  "display_information": {
+    "name": "StreamPay Payroll Alerts",
+    "description": "Payroll stream alerts and read-only slash commands for Stellar StreamPay."
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "StreamPay",
+      "always_online": true
+    },
+    "slash_commands": [
+      {
+        "command": "/streampay",
+        "description": "Read-only StreamPay queries scoped to this workspace's linked addresses",
+        "usage_hint": "status <stream_id> | ending-soon [days]",
+        "should_escape": false
+      }
+    ]
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": ["commands", "chat:write", "channels:read"]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "request_url": "https://indexer.example.com/api/integrations/slack/interactions",
+      "bot_events": []
+    },
+    "interactivity": {
+      "is_enabled": false
+    }
+  }
+}

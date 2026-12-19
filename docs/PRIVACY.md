@@ -114,12 +114,13 @@ Stellar ledger history, Soroban contract state, stream parameters, and emitted c
 - **Template analytics cohort suppression** (`indexer/src/analytics/`, see [ANALYTICS.md](ANALYTICS.md)): Template adoption and outcome views aggregate by `(template_id, template_version, token)` only with no sender or recipient address dimensions. Cohorts below the small-cohort suppression threshold (`ANALYTICS_COHORT_MIN_SIZE`, default `5`) return an explicit `suppressed: true` marker rather than raw counts or zeroes that could leak small-group activity.
 
 
-## Public status API (issue #814)
+## Chat integrations (Slack / Discord, issue #812)
 
-The public status payload contains only component states, aggregate health
-metrics (indexer lag, last-processed time, latency, webhook failure ratio and
-pending count), uptime percentages, incident and maintenance metadata. It never
-contains tenant identifiers, Stellar addresses, email addresses, webhook target
-URLs, or amounts. Subscription targets are stored server-side with
-`Cache-Control: no-store` on subscription responses and are never included in
-the public snapshot.
+Payroll alert messages in Slack or Discord are visible to everyone in the
+channel. By default amounts are **omitted** from chat messages and Stellar
+addresses are truncated (`GAAAAA…BBBB`); only a workspace that explicitly opts
+in (`showAmounts = true`) sees amounts in smallest units. Explorer links and
+event idempotency keys are still included. Workspace bot tokens are stored
+AES-256-GCM encrypted (`spwsec:v1:…`) and cleared on uninstall or platform
+revocation. Slash commands only return streams whose sender or recipient is in
+the workspace's linked addresses, and command responses are ephemeral.

@@ -1,0 +1,38 @@
+{
+  "application_commands": [
+    {
+      "name": "streampay",
+      "description": "Read-only StreamPay queries scoped to this server's linked addresses",
+      "type": 1,
+      "options": [
+        {
+          "name": "status",
+          "description": "Show a linked stream's status",
+          "type": 1,
+          "options": [
+            {
+              "name": "stream",
+              "description": "Stream id",
+              "type": 3,
+              "required": true
+            }
+          ]
+        },
+        {
+          "name": "ending-soon",
+          "description": "List linked active streams ending soon",
+          "type": 1,
+          "options": [
+            {
+              "name": "days",
+              "description": "Days ahead (1-90, default 7)",
+              "type": 4,
+              "required": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "install_url_template": "https://discord.com/oauth2/authorize?client_id={client_id}&scope=bot%20applications.commands&permissions=2048&redirect_uri={redirect_uri}&state={state}"
+}
