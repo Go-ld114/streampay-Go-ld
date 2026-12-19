@@ -10,6 +10,12 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Chat workspace administration routes under `/api/integrations/chat/workspaces/:id`
+  for channel setup (list/create/update/delete routes with event and
+  sender/recipient filters) and linked-address settings (including explicit
+  `showAmounts` opt-in). Chat workspace and uninstall routes now share the
+  status admin bearer token (`STATUS_ADMIN_TOKEN`) via a common
+  `bearerMatches` check; `CHAT_ADMIN_TOKEN` is removed.
 - Slack/Discord integration routes mounted in the indexer (`index.ts`):
   install/callback with signed OAuth state, signed interaction endpoints,
   admin-authenticated uninstall routes, production Slack Web API and Discord

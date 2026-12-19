@@ -13,6 +13,7 @@ import { createOAuthState } from "./http.js";
 import type { ChatPlatformClient, StreamLookup } from "./types.js";
 
 const ALICE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+const BOB = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
 const NOW_SECONDS = Math.floor(Date.now() / 1000);
 
 function fakeFetch(handler: (url: string, init: RequestInit | undefined) => Response | Promise<Response>) {
@@ -251,7 +252,7 @@ describe("mounted chat routes and status routes", () => {
           clientId: "discord-client-id",
           redirectUri: "https://indexer.example.test/api/integrations/discord/callback",
         },
-        adminToken: "chat-admin",
+        adminToken: "status-admin",
         oauthStateSecret: "oauth-state-secret",
       },
       { service: statusService },
@@ -347,7 +348,7 @@ describe("mounted chat routes and status routes", () => {
 
     const uninstall = await fetch(`${base}/api/integrations/slack/uninstall`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer chat-admin" },
+      headers: { "content-type": "application/json", authorization: "Bearer status-admin" },
       body: JSON.stringify({ team_id: "T1" }),
     });
     assert.equal(uninstall.status, 200);
@@ -448,7 +449,7 @@ describe("mounted chat routes and status routes", () => {
 
     const uninstall = await fetch(`${base}/api/integrations/discord/uninstall`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer chat-admin" },
+      headers: { "content-type": "application/json", authorization: "Bearer status-admin" },
       body: JSON.stringify({ guild_id: "G1" }),
     });
     assert.equal(uninstall.status, 200);
@@ -538,5 +539,243 @@ describe("mounted chat routes and status routes", () => {
       `${base}/api/status/subscriptions/unsubscribe?token=${encodeURIComponent(sub.unsubscribeToken)}`,
     );
     assert.equal(unsubscribe.status, 200);
+  });
+
+  it("manages channel routes and linked addresses with the shared status admin token", async () => {
+    const nowIso = new Date().toISOString();
+    chatStore.upsertWorkspace({
+      id: "slack-T2",
+      platform: "slack",
+      externalId: "T2",
+      name: "Admin Test Slack",
+      showAmounts: false,
+      linkedAddresses: [],
+      network: "testnet",
+      status: "active",
+      installedAt: nowIso,
+      updatedAt: nowIso,
+      accessToken: "xoxb-admin-test",
+    });
+    chatStore.upsertWorkspace({
+      id: "discord-G2",
+      platform: "discord",
+      externalId: "G2",
+      name: "Admin Test Discord",
+      showAmounts: false,
+      linkedAddresses: [],
+      network: "testnet",
+      status: "active",
+      installedAt: nowIso,
+      updatedAt: nowIso,
+      accessToken: "discord-admin-test",
+    });
+    const admin = { authorization: "Bearer status-admin" };
+    const jsonHeaders = (headers: Record<string, string>) => ({ "content-type": "application/json", ...headers });
+    const channelsUrl = `${base}/api/integrations/chat/workspaces/slack-T2/channels`;
+    const linksUrl = `${base}/api/integrations/chat/workspaces/slack-T2/linked-addresses`;
+
+    // Same auth as status admin routes: missing or wrong token is rejected.
+    for (const [method, url, body] of [
+      ["GET", channelsUrl, undefined],
+      ["POST", channelsUrl, { channelId: "C1" }],
+      ["GET", linksUrl, undefined],
+      ["PUT", linksUrl, { linkedAddresses: [ALICE] }],
+    ] as const) {
+      const noToken = await fetch(url, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.equal(noToken.status, 401, `${method} ${url} without token`);
+      const wrongToken = await fetch(url, {
+        method,
+        headers: jsonHeaders({ authorization: "Bearer chat-admin" }),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.equal(wrongToken.status, 401, `${method} ${url} with wrong token`);
+    }
+
+    // Linked-address settings.
+    const initialLinks = await fetch(linksUrl, { headers: admin });
+    assert.equal(initialLinks.status, 200);
+    assert.deepEqual(await initialLinks.json(), {
+      workspace_id: "slack-T2",
+      linked_addresses: [],
+      show_amounts: false,
+    });
+
+    const setLinks = await fetch(linksUrl, {
+      method: "PUT",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ linkedAddresses: [BOB, ALICE, ALICE, " " + BOB + " "] }),
+    });
+    assert.equal(setLinks.status, 200);
+    assert.deepEqual(await setLinks.json(), {
+      workspace_id: "slack-T2",
+      linked_addresses: [ALICE, BOB].sort(),
+      show_amounts: false,
+    });
+    assert.deepEqual(chatStore.getWorkspace("slack-T2")?.linkedAddresses, [ALICE, BOB].sort());
+
+    const optIn = await fetch(linksUrl, {
+      method: "PUT",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ showAmounts: true }),
+    });
+    assert.equal(optIn.status, 200);
+    const optInBody = (await optIn.json()) as { linked_addresses: string[]; show_amounts: boolean };
+    assert.equal(optInBody.show_amounts, true);
+    assert.deepEqual(optInBody.linked_addresses, [ALICE, BOB].sort());
+
+    for (const bad of [
+      { linkedAddresses: ["not-an-address"] },
+      { linkedAddresses: "GAAA" },
+      { showAmounts: "yes" },
+      {},
+    ]) {
+      const res = await fetch(linksUrl, {
+        method: "PUT",
+        headers: jsonHeaders(admin),
+        body: JSON.stringify(bad),
+      });
+      assert.equal(res.status, 400, `bad body ${JSON.stringify(bad)}`);
+    }
+    const missingWorkspace = await fetch(
+      `${base}/api/integrations/chat/workspaces/slack-missing/linked-addresses`,
+      { headers: admin },
+    );
+    assert.equal(missingWorkspace.status, 404);
+
+    // Channel setup: create with validation.
+    const badBodies = [
+      {},
+      { channelId: "C1", eventTypes: ["bogus"] },
+      { channelId: "C1", senders: ["not-an-address"] },
+      { channelId: "C1", id: "../escape" },
+    ];
+    for (const bad of badBodies) {
+      const res = await fetch(channelsUrl, {
+        method: "POST",
+        headers: jsonHeaders(admin),
+        body: JSON.stringify(bad),
+      });
+      assert.equal(res.status, 400, `bad route body ${JSON.stringify(bad)}`);
+    }
+
+    const created = await fetch(channelsUrl, {
+      method: "POST",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({
+        id: "route-payroll",
+        channelId: "C-setup",
+        eventTypes: ["stream_created", "withdrawal", "stream_created"],
+        senders: [ALICE],
+        recipients: [],
+      }),
+    });
+    assert.equal(created.status, 201);
+    const createdBody = (await created.json()) as {
+      route: { id: string; workspace_id: string; platform: string; channel_id: string; event_types: string[]; senders: string[]; status: string };
+    };
+    assert.equal(createdBody.route.id, "route-payroll");
+    assert.equal(createdBody.route.workspace_id, "slack-T2");
+    assert.equal(createdBody.route.platform, "slack");
+    assert.equal(createdBody.route.channel_id, "C-setup");
+    assert.deepEqual(createdBody.route.event_types, ["stream_created", "withdrawal"]);
+    assert.deepEqual(createdBody.route.senders, [ALICE]);
+    assert.equal(createdBody.route.status, "active");
+
+    const duplicateId = await fetch(channelsUrl, {
+      method: "POST",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ id: "route-payroll", channelId: "C-other" }),
+    });
+    assert.equal(duplicateId.status, 409);
+
+    const listed = await fetch(channelsUrl, { headers: admin });
+    assert.equal(listed.status, 200);
+    const listedBody = (await listed.json()) as { channels: { id: string; channel_id: string }[] };
+    assert.equal(listedBody.channels.length, 1);
+    assert.equal(listedBody.channels[0].channel_id, "C-setup");
+
+    // Channel route updates and ownership checks.
+    const wrongWorkspacePatch = await fetch(
+      `${base}/api/integrations/chat/workspaces/discord-G2/channels/route-payroll`,
+      { method: "PATCH", headers: jsonHeaders(admin), body: JSON.stringify({ status: "disabled" }) },
+    );
+    assert.equal(wrongWorkspacePatch.status, 404);
+    const wrongWorkspaceDelete = await fetch(
+      `${base}/api/integrations/chat/workspaces/discord-G2/channels/route-payroll`,
+      { method: "DELETE", headers: admin },
+    );
+    assert.equal(wrongWorkspaceDelete.status, 404);
+
+    const badStatus = await fetch(`${channelsUrl}/route-payroll`, {
+      method: "PATCH",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ status: "paused" }),
+    });
+    assert.equal(badStatus.status, 400);
+
+    const patched = await fetch(`${channelsUrl}/route-payroll`, {
+      method: "PATCH",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({
+        eventTypes: ["paused"],
+        recipients: [BOB],
+        status: "disabled",
+        reason: "muted by operator",
+      }),
+    });
+    assert.equal(patched.status, 200);
+    const patchedBody = (await patched.json()) as {
+      route: { event_types: string[]; senders: string[]; recipients: string[]; status: string; disabled_reason?: string };
+    };
+    assert.deepEqual(patchedBody.route.event_types, ["paused"]);
+    assert.deepEqual(patchedBody.route.senders, [ALICE]);
+    assert.deepEqual(patchedBody.route.recipients, [BOB]);
+    assert.equal(patchedBody.route.status, "disabled");
+    assert.equal(patchedBody.route.disabled_reason, "muted by operator");
+    assert.equal(chatStore.getRoute("route-payroll")?.status, "disabled");
+
+    const reactivated = await fetch(`${channelsUrl}/route-payroll`, {
+      method: "PATCH",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ status: "active" }),
+    });
+    assert.equal(reactivated.status, 200);
+    const reactivatedBody = (await reactivated.json()) as { route: { status: string; disabled_reason?: string } };
+    assert.equal(reactivatedBody.route.status, "active");
+    assert.equal(reactivatedBody.route.disabled_reason, undefined);
+
+    const deleted = await fetch(`${channelsUrl}/route-payroll`, { method: "DELETE", headers: admin });
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(await deleted.json(), { ok: true, removed: true });
+    assert.equal(chatStore.getRoute("route-payroll"), null);
+    const deleteAgain = await fetch(`${channelsUrl}/route-payroll`, { method: "DELETE", headers: admin });
+    assert.equal(deleteAgain.status, 404);
+
+    // Uninstall uses the same admin token as the status admin routes.
+    const uninstallWrong = await fetch(`${base}/api/integrations/slack/uninstall`, {
+      method: "POST",
+      headers: jsonHeaders({ authorization: "Bearer chat-admin" }),
+      body: JSON.stringify({ team_id: "T2" }),
+    });
+    assert.equal(uninstallWrong.status, 401);
+    const uninstall = await fetch(`${base}/api/integrations/slack/uninstall`, {
+      method: "POST",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ team_id: "T2" }),
+    });
+    assert.equal(uninstall.status, 200);
+    assert.equal(chatStore.getWorkspace("slack-T2")?.status, "revoked");
+
+    // A revoked workspace cannot get new channel routes.
+    const onRevoked = await fetch(channelsUrl, {
+      method: "POST",
+      headers: jsonHeaders(admin),
+      body: JSON.stringify({ channelId: "C-late" }),
+    });
+    assert.equal(onRevoked.status, 409);
   });
 });

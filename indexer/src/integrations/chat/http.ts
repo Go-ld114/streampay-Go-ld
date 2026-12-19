@@ -1,5 +1,7 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import express from "express";
+
+import { bearerMatches } from "../../admin-auth.js";
 
 import {
   buildDiscordInstallUrl,
@@ -15,7 +17,7 @@ import {
 } from "./slack.js";
 import { SlidingWindowRateLimiter } from "./commands.js";
 import type { ChatStore } from "./store.js";
-import type { ChatPlatformClient, StreamLookup } from "./types.js";
+import type { ChatAlertType, ChatChannelRoute, ChatPlatformClient, StreamLookup } from "./types.js";
 
 type RawRequest = express.Request & { rawBody?: string };
 
@@ -75,16 +77,6 @@ function parseLinkedAddresses(raw: unknown): string[] {
   return [...new Set(raw.split(",").map((a) => a.trim()).filter((a) => a.length > 0))].slice(0, 50);
 }
 
-function bearerAuthorized(headers: express.Request["headers"], token: string | undefined): boolean {
-  if (!token) return false;
-  const header = headers.authorization;
-  const raw = Array.isArray(header) ? header[0] : header;
-  if (!raw) return false;
-  const a = Buffer.from(raw.trim(), "utf8");
-  const b = Buffer.from(`Bearer ${token}`, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 function workspaceView(workspace: {
   id: string;
   platform: string;
@@ -126,6 +118,7 @@ export interface ChatRoutesConfig {
   lookup: StreamLookup;
   slack?: SlackRoutesConfig;
   discord?: DiscordRoutesConfig;
+  /** Same admin bearer token as the status admin routes (`STATUS_ADMIN_TOKEN`). */
   adminToken?: string;
   oauthStateSecret?: string;
   rateLimiter?: SlidingWindowRateLimiter;
@@ -144,6 +137,319 @@ export interface ChatRoutesConfig {
  * require the admin bearer token and revoke the stored token, which also
  * disables all routes for the workspace.
  */
+
+const CHAT_ALERT_TYPES: ReadonlySet<string> = new Set([
+  "stream_created",
+  "withdrawal",
+  "cancelled",
+  "paused",
+  "low_runway",
+]);
+const LINKED_ADDRESS_RE = /^[GCB][A-Z2-7]{55}$/;
+const ROUTE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_LIST_ITEMS = 100;
+
+type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+function parseEventTypes(raw: unknown): ParseResult<ChatAlertType[]> {
+  if (!Array.isArray(raw)) return { ok: false, error: "eventTypes must be an array" };
+  if (raw.length > CHAT_ALERT_TYPES.size) return { ok: false, error: "too many eventTypes" };
+  const out: ChatAlertType[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !CHAT_ALERT_TYPES.has(item)) {
+      return { ok: false, error: `unsupported event type: ${String(item)}` };
+    }
+    if (!out.includes(item as ChatAlertType)) out.push(item as ChatAlertType);
+  }
+  return { ok: true, value: out };
+}
+
+function parseAddressFilters(raw: unknown): ParseResult<string[]> {
+  if (!Array.isArray(raw)) return { ok: false, error: "address filters must be arrays" };
+  if (raw.length > MAX_LIST_ITEMS) return { ok: false, error: "too many address filters" };
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !LINKED_ADDRESS_RE.test(item.trim())) {
+      return { ok: false, error: "invalid Stellar address in filter" };
+    }
+    const address = item.trim();
+    if (!out.includes(address)) out.push(address);
+  }
+  return { ok: true, value: out };
+}
+
+function routeView(route: ChatChannelRoute): Record<string, unknown> {
+  return {
+    id: route.id,
+    workspace_id: route.workspaceId,
+    platform: route.platform,
+    channel_id: route.channelId,
+    event_types: route.eventTypes,
+    senders: route.senders,
+    recipients: route.recipients,
+    status: route.status,
+    ...(route.disabledReason ? { disabled_reason: route.disabledReason } : {}),
+    updated_at: route.updatedAt,
+  };
+}
+
+/**
+ * Registers admin routes for chat workspace configuration:
+ *
+ * - `GET    /api/integrations/chat/workspaces/:workspaceId/channels`
+ * - `POST   /api/integrations/chat/workspaces/:workspaceId/channels`
+ * - `PATCH  /api/integrations/chat/workspaces/:workspaceId/channels/:routeId`
+ * - `DELETE /api/integrations/chat/workspaces/:workspaceId/channels/:routeId`
+ * - `GET    /api/integrations/chat/workspaces/:workspaceId/linked-addresses`
+ * - `PUT    /api/integrations/chat/workspaces/:workspaceId/linked-addresses`
+ *
+ * All of them require the same admin bearer token as the status admin routes.
+ */
+function registerWorkspaceAdminRoutes(app: express.Express, config: ChatRoutesConfig): void {
+  const router = express.Router();
+  const now = config.now ?? Date.now;
+  const authorize = (req: express.Request, res: express.Response): boolean => {
+    if (bearerMatches(req.headers, config.adminToken)) return true;
+    res.status(401).json({ error: "unauthorized" });
+    return false;
+  };
+  const loadWorkspace = (workspaceId: string, res: express.Response) => {
+    const workspace = config.store.getWorkspace(workspaceId);
+    if (!workspace) {
+      res.status(404).json({ error: "workspace_not_found" });
+      return null;
+    }
+    return workspace;
+  };
+  const linksView = (workspace: { id: string; linkedAddresses: string[]; showAmounts: boolean }) => ({
+    workspace_id: workspace.id,
+    linked_addresses: workspace.linkedAddresses,
+    show_amounts: workspace.showAmounts,
+  });
+
+  router.get("/workspaces/:workspaceId/channels", (req, res) => {
+    if (!authorize(req, res)) return;
+    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    if (!workspace) return;
+    res.status(200).json({
+      workspace_id: workspace.id,
+      channels: config.store.listRoutes(workspace.id).map(routeView),
+    });
+  });
+
+  router.post("/workspaces/:workspaceId/channels", (req, res) => {
+    if (!authorize(req, res)) return;
+    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    if (!workspace) return;
+    if (workspace.status !== "active") {
+      res.status(409).json({ error: "workspace_revoked" });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      id?: unknown;
+      channelId?: unknown;
+      channel_id?: unknown;
+      eventTypes?: unknown;
+      event_types?: unknown;
+      senders?: unknown;
+      recipients?: unknown;
+    };
+    const channelId =
+      typeof body.channelId === "string"
+        ? body.channelId.trim()
+        : typeof body.channel_id === "string"
+          ? body.channel_id.trim()
+          : "";
+    if (!channelId || channelId.length > 100) {
+      res.status(400).json({ error: "channelId must be a non-empty string of at most 100 characters" });
+      return;
+    }
+    let id: string;
+    if (body.id !== undefined) {
+      if (typeof body.id !== "string" || !ROUTE_ID_RE.test(body.id)) {
+        res.status(400).json({ error: "id must match [A-Za-z0-9_-]{1,64}" });
+        return;
+      }
+      if (config.store.getRoute(body.id)) {
+        res.status(409).json({ error: "route_exists" });
+        return;
+      }
+      id = body.id;
+    } else {
+      id = `route-${randomBytes(6).toString("hex")}`;
+    }
+    const eventTypes = parseEventTypes(body.eventTypes ?? body.event_types ?? []);
+    if (!eventTypes.ok) {
+      res.status(400).json({ error: eventTypes.error });
+      return;
+    }
+    const senders = parseAddressFilters(body.senders ?? []);
+    if (!senders.ok) {
+      res.status(400).json({ error: senders.error });
+      return;
+    }
+    const recipients = parseAddressFilters(body.recipients ?? []);
+    if (!recipients.ok) {
+      res.status(400).json({ error: recipients.error });
+      return;
+    }
+    const route: ChatChannelRoute = {
+      id,
+      workspaceId: workspace.id,
+      platform: workspace.platform,
+      channelId,
+      eventTypes: eventTypes.value,
+      senders: senders.value,
+      recipients: recipients.value,
+      status: "active",
+      updatedAt: new Date(now()).toISOString(),
+    };
+    config.store.addRoute(route);
+    res.status(201).json({ route: routeView(route) });
+  });
+
+  router.patch("/workspaces/:workspaceId/channels/:routeId", (req, res) => {
+    if (!authorize(req, res)) return;
+    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    if (!workspace) return;
+    const route = config.store.getRoute(String(req.params.routeId ?? ""));
+    if (!route || route.workspaceId !== workspace.id) {
+      res.status(404).json({ error: "route_not_found" });
+      return;
+    }
+    if (workspace.status !== "active") {
+      res.status(409).json({ error: "workspace_revoked" });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      eventTypes?: unknown;
+      event_types?: unknown;
+      senders?: unknown;
+      recipients?: unknown;
+      status?: unknown;
+      reason?: unknown;
+    };
+    const rawEventTypes = body.eventTypes ?? body.event_types;
+    let eventTypes = route.eventTypes;
+    if (rawEventTypes !== undefined) {
+      const parsed = parseEventTypes(rawEventTypes);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      eventTypes = parsed.value;
+    }
+    let senders = route.senders;
+    if (body.senders !== undefined) {
+      const parsed = parseAddressFilters(body.senders);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      senders = parsed.value;
+    }
+    let recipients = route.recipients;
+    if (body.recipients !== undefined) {
+      const parsed = parseAddressFilters(body.recipients);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      recipients = parsed.value;
+    }
+    let status = route.status;
+    if (body.status !== undefined) {
+      if (body.status !== "active" && body.status !== "disabled") {
+        res.status(400).json({ error: "status must be active or disabled" });
+        return;
+      }
+      status = body.status;
+    }
+    const updated: ChatChannelRoute = {
+      ...route,
+      eventTypes,
+      senders,
+      recipients,
+      status,
+      ...(status === "disabled"
+        ? {
+            disabledReason:
+              typeof body.reason === "string" && body.reason.trim() !== ""
+                ? body.reason.trim().slice(0, 200)
+                : route.disabledReason ?? "disabled by operator",
+          }
+        : { disabledReason: undefined }),
+      updatedAt: new Date(now()).toISOString(),
+    };
+    if (updated.disabledReason === undefined) delete updated.disabledReason;
+    config.store.addRoute(updated);
+    res.status(200).json({ route: routeView(updated) });
+  });
+
+  router.delete("/workspaces/:workspaceId/channels/:routeId", (req, res) => {
+    if (!authorize(req, res)) return;
+    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    if (!workspace) return;
+    const route = config.store.getRoute(String(req.params.routeId ?? ""));
+    if (!route || route.workspaceId !== workspace.id) {
+      res.status(404).json({ error: "route_not_found" });
+      return;
+    }
+    config.store.deleteRoute(route.id);
+    res.status(200).json({ ok: true, removed: true });
+  });
+
+  router.get("/workspaces/:workspaceId/linked-addresses", (req, res) => {
+    if (!authorize(req, res)) return;
+    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    if (!workspace) return;
+    res.status(200).json(linksView(workspace));
+  });
+
+  router.put("/workspaces/:workspaceId/linked-addresses", (req, res) => {
+    if (!authorize(req, res)) return;
+    const workspace = loadWorkspace(String(req.params.workspaceId ?? ""), res);
+    if (!workspace) return;
+    const body = (req.body ?? {}) as {
+      linkedAddresses?: unknown;
+      linked_addresses?: unknown;
+      showAmounts?: unknown;
+      show_amounts?: unknown;
+    };
+    const rawLinked = body.linkedAddresses ?? body.linked_addresses;
+    const rawShow = body.showAmounts ?? body.show_amounts;
+    if (rawLinked === undefined && rawShow === undefined) {
+      res.status(400).json({ error: "linkedAddresses or showAmounts is required" });
+      return;
+    }
+    const settings: { linkedAddresses?: string[]; showAmounts?: boolean } = {};
+    if (rawLinked !== undefined) {
+      const parsed = parseAddressFilters(rawLinked);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      settings.linkedAddresses = parsed.value;
+    }
+    if (rawShow !== undefined) {
+      if (typeof rawShow !== "boolean") {
+        res.status(400).json({ error: "showAmounts must be a boolean" });
+        return;
+      }
+      settings.showAmounts = rawShow;
+    }
+    config.store.setWorkspaceLinks(workspace.id, settings);
+    const updated = config.store.getWorkspace(workspace.id);
+    if (!updated) {
+      res.status(404).json({ error: "workspace_not_found" });
+      return;
+    }
+    res.status(200).json(linksView(updated));
+  });
+
+  app.use("/api/integrations/chat", router);
+}
+
 export function registerChatRoutes(app: express.Express, config: ChatRoutesConfig): void {
   const now = config.now ?? Date.now;
   const rateLimiter = config.rateLimiter ?? new SlidingWindowRateLimiter(10, 60_000, now);
@@ -241,7 +547,7 @@ export function registerChatRoutes(app: express.Express, config: ChatRoutesConfi
     router.post(
       "/uninstall",
       run(async (req, res) => {
-        if (!bearerAuthorized(req.headers, adminToken)) {
+        if (!bearerMatches(req.headers, adminToken)) {
           res.status(401).json({ error: "unauthorized" });
           return;
         }
@@ -362,7 +668,7 @@ export function registerChatRoutes(app: express.Express, config: ChatRoutesConfi
     router.post(
       "/uninstall",
       run(async (req, res) => {
-        if (!bearerAuthorized(req.headers, adminToken)) {
+        if (!bearerMatches(req.headers, adminToken)) {
           res.status(401).json({ error: "unauthorized" });
           return;
         }
@@ -391,4 +697,6 @@ export function registerChatRoutes(app: express.Express, config: ChatRoutesConfi
 
     app.use("/api/integrations/discord", router);
   }
+
+  registerWorkspaceAdminRoutes(app, config);
 }

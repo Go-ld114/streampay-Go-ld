@@ -32,6 +32,11 @@ export interface ChatStore extends ChatDedupeStore {
   listWorkspaces(): ChatWorkspace[];
   setWorkspaceStatus(id: string, status: ChatWorkspace["status"]): void;
   setWorkspaceAddresses(id: string, addresses: string[]): void;
+  /** Updates linked addresses and/or the explicit amount-visibility opt-in. */
+  setWorkspaceLinks(
+    id: string,
+    settings: { linkedAddresses?: string[]; showAmounts?: boolean },
+  ): boolean;
   addRoute(route: ChatChannelRoute): void;
   getRoute(id: string): ChatChannelRoute | null;
   listRoutes(workspaceId?: string): ChatChannelRoute[];
@@ -40,6 +45,7 @@ export interface ChatStore extends ChatDedupeStore {
     status: ChatChannelRoute["status"],
     reason?: string,
   ): void;
+  deleteRoute(id: string): boolean;
   recordDelivery(record: ChatDeliveryRecord): void;
   listDeliveries(workspaceId?: string): ChatDeliveryRecord[];
 }
@@ -225,10 +231,23 @@ export class SqliteChatStore implements ChatStore {
   }
 
   setWorkspaceAddresses(id: string, addresses: string[]): void {
-    const unique = [...new Set(addresses)].sort();
-    this.db
-      .prepare("UPDATE chat_workspaces SET linked_addresses = ?, updated_at = ? WHERE id = ?")
-      .run(JSON.stringify(unique), new Date(this.now()).toISOString(), id);
+    this.setWorkspaceLinks(id, { linkedAddresses: addresses });
+  }
+
+  setWorkspaceLinks(
+    id: string,
+    settings: { linkedAddresses?: string[]; showAmounts?: boolean },
+  ): boolean {
+    const existing = this.getWorkspace(id);
+    if (!existing) return false;
+    const linked = settings.linkedAddresses
+      ? [...new Set(settings.linkedAddresses)].sort()
+      : existing.linkedAddresses;
+    const showAmounts = settings.showAmounts ?? existing.showAmounts;
+    const result = this.db
+      .prepare("UPDATE chat_workspaces SET linked_addresses = ?, show_amounts = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(linked), showAmounts ? 1 : 0, new Date(this.now()).toISOString(), id);
+    return result.changes > 0;
   }
 
   addRoute(route: ChatChannelRoute): void {
@@ -296,6 +315,11 @@ export class SqliteChatStore implements ChatStore {
         "UPDATE chat_routes SET status = ?, disabled_reason = ?, updated_at = ? WHERE id = ?",
       )
       .run(status, reason ?? null, new Date(this.now()).toISOString(), id);
+  }
+
+  deleteRoute(id: string): boolean {
+    const result = this.db.prepare("DELETE FROM chat_routes WHERE id = ?").run(id);
+    return result.changes > 0;
   }
 
   recordDelivery(record: ChatDeliveryRecord): void {

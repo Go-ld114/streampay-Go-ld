@@ -74,11 +74,11 @@ credentials are present (see `indexer/.env.example`).
 | `GET /api/integrations/slack/install` | Redirects to Slack OAuth with signed, 10-minute `state`. Optional `?linked_addresses=a,b` binds addresses at install. |
 | `GET /api/integrations/slack/callback` | Verifies `state`, exchanges `code`, stores the workspace with an encrypted token. |
 | `POST /api/integrations/slack/interactions` | Slack slash commands (form-encoded), verified by `v0` signature and timestamp window. |
-| `POST /api/integrations/slack/uninstall` | Admin bearer (`CHAT_ADMIN_TOKEN` or `STATUS_ADMIN_TOKEN`); revokes the token and disables delivery. Body: `{ "team_id": "T…" }`. |
+| `POST /api/integrations/slack/uninstall` | Admin bearer (`STATUS_ADMIN_TOKEN`, same as status admin routes); revokes the token and disables delivery. Body: `{ "team_id": "T…" }`. |
 | `GET /api/integrations/discord/install` | Redirects to Discord OAuth with signed `state` (optional `guild_id`, `linked_addresses`). |
 | `GET /api/integrations/discord/callback` | Verifies `state`, requires `guild_id`, exchanges `code`, stores the workspace. |
 | `POST /api/integrations/discord/interactions` | Discord interactions (raw JSON verified with Ed25519), PING and read-only commands. |
-| `POST /api/integrations/discord/uninstall` | Admin bearer; marks the workspace revoked and disables delivery. Body: `{ "guild_id": "G…" }`. |
+| `POST /api/integrations/discord/uninstall` | Admin bearer (`STATUS_ADMIN_TOKEN`); marks the workspace revoked and disables delivery. Body: `{ "guild_id": "G…" }`. |
 
 `SlackClient` and `DiscordClient` (`clients.ts`) call the real Slack Web API
 and Discord REST v10 API. Outbox events (`stream_created`, `withdrawn`,
@@ -87,3 +87,22 @@ with `event:<id>` as the idempotency key and delivered through
 `deliverAlertEvent`; amounts stay decimal strings. Chat commands use
 `storeChatLookup`, which reads only stream projections and keeps the
 workspace linked-address scope enforced by `runChatCommand`.
+
+## Workspace administration routes
+
+All routes below require `Authorization: Bearer <STATUS_ADMIN_TOKEN>` — the
+same admin token and constant-time check used by the status admin routes
+(`indexer/src/admin-auth.ts`). A missing, wrong, or unconfigured token gets 401.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/integrations/chat/workspaces/:workspaceId/channels` | Lists channel routes for the workspace. |
+| `POST /api/integrations/chat/workspaces/:workspaceId/channels` | Creates a channel route. Body: `{ "channelId": "C1", "eventTypes": ["stream_created"], "senders": ["G…"], "recipients": [] }` (or snake_case `channel_id` / `event_types`). Optional `id` must match `[A-Za-z0-9_-]{1,64}`. Returns 201 `{ route }`. Revoked workspaces get 409. |
+| `PATCH /api/integrations/chat/workspaces/:workspaceId/channels/:routeId` | Updates `eventTypes`, `senders`, `recipients`, and/or `status` (`active`/`disabled`, optional `reason`). Route must belong to the workspace (404 otherwise). |
+| `DELETE /api/integrations/chat/workspaces/:workspaceId/channels/:routeId` | Removes the channel route. |
+| `GET /api/integrations/chat/workspaces/:workspaceId/linked-addresses` | Returns `{ workspace_id, linked_addresses, show_amounts }`. |
+| `PUT /api/integrations/chat/workspaces/:workspaceId/linked-addresses` | Sets `linkedAddresses` (array of valid Stellar addresses, max 100, trimmed and de-duplicated/sorted) and/or `showAmounts` (boolean, explicit opt-in to show amounts in chat). |
+
+Event types are limited to `stream_created`, `withdrawal`, `cancelled`,
+`paused`, `low_runway`. Address filters and linked addresses must match
+`/^[GCB][A-Z2-7]{55}$/`. Empty filter arrays mean "any".

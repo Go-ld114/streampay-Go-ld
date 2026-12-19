@@ -2146,7 +2146,9 @@ export async function run(): Promise<void> {
   // the webhook encryption key). Outbox events are mapped to chat alerts with
   // the event id as the outbox idempotency key, so replays never double-post.
   const publicBaseUrl = (process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, "");
-  const chatAdminToken = process.env.CHAT_ADMIN_TOKEN?.trim() || process.env.STATUS_ADMIN_TOKEN?.trim() || undefined;
+  // One admin token guards both the status admin routes and the chat
+  // workspace setup / linked-address / uninstall routes.
+  const statusAdminToken = process.env.STATUS_ADMIN_TOKEN?.trim() || undefined;
   const oauthStateSecret = process.env.CHAT_OAUTH_STATE_SECRET?.trim() || undefined;
   const chatCipher = process.env.CHAT_TOKEN_ENCRYPTION_KEY?.trim()
     ? SecretCipher.fromEnv({ WEBHOOK_SECRET_ENCRYPTION_KEY: process.env.CHAT_TOKEN_ENCRYPTION_KEY.trim() })
@@ -2175,7 +2177,7 @@ export async function run(): Promise<void> {
     chatApi = {
       store: chatStore,
       lookup: storeChatLookup(store),
-      adminToken: chatAdminToken,
+      adminToken: statusAdminToken,
       oauthStateSecret,
       rateLimiter: new SlidingWindowRateLimiter(
         Math.max(1, envInt("CHAT_COMMAND_RATE_LIMIT_PER_MINUTE", 10)),
@@ -2242,7 +2244,7 @@ export async function run(): Promise<void> {
       ...(process.env.STATUS_FRONTEND_URL?.trim() ? { frontendUrl: process.env.STATUS_FRONTEND_URL.trim() } : {}),
     }),
     notifier: productionStatusNotifierFromEnv(process.env),
-    adminToken: process.env.STATUS_ADMIN_TOKEN?.trim() || undefined,
+    adminToken: statusAdminToken,
   });
   const statusRateLimiter = new RateLimiter(Math.max(1, envInt("STATUS_RATE_LIMIT_PER_MINUTE", 120)), 60_000);
   const statusNotifyTimer = setInterval(() => {
@@ -2261,8 +2263,10 @@ export async function run(): Promise<void> {
       );
   }, envInt("STATUS_NOTIFY_INTERVAL_MS", 30_000));
   statusNotifyTimer.unref();
-  if (!process.env.STATUS_ADMIN_TOKEN?.trim()) {
-    console.warn("[indexer] STATUS_ADMIN_TOKEN is unset: status admin routes reject all requests");
+  if (!statusAdminToken) {
+    console.warn(
+      "[indexer] STATUS_ADMIN_TOKEN is unset: status admin routes and chat workspace/uninstall routes reject all requests",
+    );
   }
 
   const app = createApp(

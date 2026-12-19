@@ -1,5 +1,7 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
+
+import { bearerMatches } from "../admin-auth.js";
 
 import {
   COMPONENT_IDS,
@@ -773,12 +775,7 @@ export class StatusService {
   // ---------- HTTP handlers ----------
 
   private adminAuthorized(headers: Record<string, string | string[] | undefined>): boolean {
-    if (!this.adminToken) return false;
-    const raw = headerValue(headers, "authorization") ?? "";
-    const expected = `Bearer ${this.adminToken}`;
-    const a = Buffer.from(raw, "utf8");
-    const b = Buffer.from(expected, "utf8");
-    return a.length === b.length && timingSafeEqual(a, b);
+    return bearerMatches(headers, this.adminToken);
   }
 
   async handleGetStatus(
