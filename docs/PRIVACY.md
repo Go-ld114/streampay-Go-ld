@@ -112,3 +112,15 @@ Stellar ledger history, Soroban contract state, stream parameters, and emitted c
 
 - **Off-chain travel-rule packets** (`frontend/lib/travel-rule.ts`, see [TRAVEL_RULE.md](TRAVEL_RULE.md)): Originator/beneficiary metadata (names, postal addresses, national IDs, institution names/LEIs) is strictly off-chain and operator-managed. StreamPay stores none of it on-chain, in transaction memos/events, or in OpenTelemetry traces; packets correlate with streams solely via `stream_id` and `tx_hash`.
 - **Template analytics cohort suppression** (`indexer/src/analytics/`, see [ANALYTICS.md](ANALYTICS.md)): Template adoption and outcome views aggregate by `(template_id, template_version, token)` only with no sender or recipient address dimensions. Cohorts below the small-cohort suppression threshold (`ANALYTICS_COHORT_MIN_SIZE`, default `5`) return an explicit `suppressed: true` marker rather than raw counts or zeroes that could leak small-group activity.
+
+
+## Chat integrations (Slack / Discord, issue #812)
+
+Payroll alert messages in Slack or Discord are visible to everyone in the
+channel. By default amounts are **omitted** from chat messages and Stellar
+addresses are truncated (`GAAAAA…BBBB`); only a workspace that explicitly opts
+in (`showAmounts = true`) sees amounts in smallest units. Explorer links and
+event idempotency keys are still included. Workspace bot tokens are stored
+AES-256-GCM encrypted (`spwsec:v1:…`) and cleared on uninstall or platform
+revocation. Slash commands only return streams whose sender or recipient is in
+the workspace's linked addresses, and command responses are ephemeral.
