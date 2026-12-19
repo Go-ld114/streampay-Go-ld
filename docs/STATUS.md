@@ -98,3 +98,42 @@ timeline and maintenance without any client JavaScript. When the API is
 unreachable it renders an honest error state instead of a cached green status.
 `renderStatusPageHtml()` provides the same no-JS fallback in the indexer for
 proxied deployments.
+
+## Mounted routes and production notifier
+
+`registerStatusRoutes` (`indexer/src/status/http.ts`) is called from
+`createApp` in `indexer/src/index.ts`:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/status` | Public snapshot with `ETag`, cache headers and per-client rate limit (`STATUS_RATE_LIMIT_PER_MINUTE`, default 120/min → 429 + `Retry-After`). |
+| `GET /status` | Server-rendered HTML status page (no-JS fallback with stale warning). |
+| `POST /api/status/subscriptions` | Body `{ "kind": "email" \| "webhook", "target": "…" }`; returns confirm/unsubscribe tokens. |
+| `GET /api/status/subscriptions/confirm?token=…` | Confirms a subscription once. |
+| `GET /api/status/subscriptions/unsubscribe?token=…` | Removes a subscription. |
+| `POST /api/admin/status/incidents` | Admin bearer (`STATUS_ADMIN_TOKEN`); opens an incident and queues subscriber updates. |
+| `POST /api/admin/status/incidents/:id/updates` | Admin bearer; appends an update / resolves. |
+| `POST /api/admin/status/maintenance` | Admin bearer; schedules a maintenance window (UTC-normalized). |
+
+`run()` builds `StoreStatusCollector` (`collector.ts`) from the indexer store:
+last ledger close time and lag from `events`, API latency from a cheap `SELECT 1`,
+webhook failure rate and pending count from `store.webhooks.listDeliveries`,
+RPC endpoint health and observed latency from the shared RPC manager, and an
+optional frontend probe when `STATUS_FRONTEND_URL` is set. It reads only
+aggregate data, never tenant, address or amount columns.
+
+`ProductionStatusNotifier` (`notifier.ts`) is the concrete `IncidentNotifier`:
+
+- **Email** posts to a Resend-compatible HTTP API (`STATUS_EMAIL_API_URL`,
+  default `https://api.resend.com/emails`) with `STATUS_EMAIL_API_KEY` (or
+  `RESEND_API_KEY`) and `STATUS_EMAIL_FROM`. Without a key it throws, so queued
+  rows stay pending rather than being marked delivered.
+- **Webhook** validates the target with `validateWebhookUrl` (SSRF protection),
+  posts the signed payload (`x-streampay-signature: sha256=<HMAC>` and
+  `x-streampay-update-id`), and throws on non-2xx so the queue keeps update
+  order.
+
+`run()` flushes the notification queue every `STATUS_NOTIFY_INTERVAL_MS`
+(default 30 s) and stops the timer during graceful shutdown. Admin incident and
+maintenance writes invalidate the cached status snapshot so the public API
+reflects the change immediately.

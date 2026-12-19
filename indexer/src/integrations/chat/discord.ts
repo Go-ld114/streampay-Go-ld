@@ -208,7 +208,13 @@ export function buildDiscordInstallUrl(input: {
 }
 
 export async function completeDiscordInstall(
-  input: { code: string; redirectUri: string; linkedAddresses?: string[]; network?: ChatWorkspace["network"] },
+  input: {
+    code: string;
+    redirectUri: string;
+    externalId?: string;
+    linkedAddresses?: string[];
+    network?: ChatWorkspace["network"];
+  },
   deps: DiscordOAuthDeps,
 ): Promise<ChatWorkspace> {
   if (!deps.client.exchangeCode) {
@@ -217,7 +223,11 @@ export async function completeDiscordInstall(
   const exchanged = await deps.client.exchangeCode({
     code: input.code,
     redirectUri: input.redirectUri,
+    externalId: input.externalId,
   });
+  if (!exchanged.externalId) {
+    throw new Error("Discord install requires a guild_id");
+  }
   const nowIso = new Date((deps.now ?? Date.now)()).toISOString();
   const existing = deps.store.getWorkspaceByExternal("discord", exchanged.externalId);
   const workspace: ChatWorkspace = {

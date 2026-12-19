@@ -62,3 +62,28 @@ Platform responses are mapped to delivery status and surfaced in
 | `404` / `410` / `403` / `channel_deleted` / `bot_removed` | route disabled with reason |
 | `401` / `token_revoked` | workspace revoked, stored token cleared, routes disabled |
 | transport error / other 5xx | status `failed`, retry suggested in 30 s |
+
+## Mounted HTTP routes
+
+`registerChatRoutes` (`indexer/src/integrations/chat/http.ts`) is called from
+`createApp` in `indexer/src/index.ts`; `run()` enables each platform when its
+credentials are present (see `indexer/.env.example`).
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/integrations/slack/install` | Redirects to Slack OAuth with signed, 10-minute `state`. Optional `?linked_addresses=a,b` binds addresses at install. |
+| `GET /api/integrations/slack/callback` | Verifies `state`, exchanges `code`, stores the workspace with an encrypted token. |
+| `POST /api/integrations/slack/interactions` | Slack slash commands (form-encoded), verified by `v0` signature and timestamp window. |
+| `POST /api/integrations/slack/uninstall` | Admin bearer (`CHAT_ADMIN_TOKEN` or `STATUS_ADMIN_TOKEN`); revokes the token and disables delivery. Body: `{ "team_id": "T…" }`. |
+| `GET /api/integrations/discord/install` | Redirects to Discord OAuth with signed `state` (optional `guild_id`, `linked_addresses`). |
+| `GET /api/integrations/discord/callback` | Verifies `state`, requires `guild_id`, exchanges `code`, stores the workspace. |
+| `POST /api/integrations/discord/interactions` | Discord interactions (raw JSON verified with Ed25519), PING and read-only commands. |
+| `POST /api/integrations/discord/uninstall` | Admin bearer; marks the workspace revoked and disables delivery. Body: `{ "guild_id": "G…" }`. |
+
+`SlackClient` and `DiscordClient` (`clients.ts`) call the real Slack Web API
+and Discord REST v10 API. Outbox events (`stream_created`, `withdrawn`,
+`stream_cancelled`, `stream_paused`) are mapped to alert events in `events.ts`
+with `event:<id>` as the idempotency key and delivered through
+`deliverAlertEvent`; amounts stay decimal strings. Chat commands use
+`storeChatLookup`, which reads only stream projections and keeps the
+workspace linked-address scope enforced by `runChatCommand`.

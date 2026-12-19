@@ -78,6 +78,16 @@ import {
   buildAuditBundle,
   decodeAuditCursor,
 } from "./audit/audit-export.js";
+import { SqliteChatStore } from "./integrations/chat/store.js";
+import { SlackClient, DiscordClient } from "./integrations/chat/clients.js";
+import { registerChatRoutes, type ChatRoutesConfig } from "./integrations/chat/http.js";
+import { deliverAlertEvent } from "./integrations/chat/delivery.js";
+import { chatAlertEventFromEvent, storeChatLookup } from "./integrations/chat/events.js";
+import { SlidingWindowRateLimiter } from "./integrations/chat/commands.js";
+import { StatusService, RateLimiter } from "./status/service.js";
+import { registerStatusRoutes } from "./status/http.js";
+import { StoreStatusCollector } from "./status/collector.js";
+import { productionStatusNotifierFromEnv } from "./status/notifier.js";
 
 /** Express types a path parameter as `string | string[]`; routes take one id. */
 function routeId(req: express.Request, name = "id"): string {
@@ -345,7 +355,9 @@ export function createApp(
   anomalyApi?: AnomalyApiConfig,
   analyticsApi?: AnalyticsApiConfig,
   apiKeysApi?: ApiKeysApiConfig,
-  auditExport?: AuditExportConfig
+  auditExport?: AuditExportConfig,
+  chatApi?: ChatRoutesConfig,
+  statusApi?: { service: StatusService; rateLimiter?: RateLimiter }
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -361,7 +373,15 @@ export function createApp(
 
   const app = express();
   app.set("trust proxy", analyticsApi?.trustProxyHops ?? 0);
-  app.use(express.json());
+  // Capture the exact raw JSON bytes so signed chat interactions (Discord
+  // Ed25519) can be verified after parsing.
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+      },
+    }),
+  );
 
   // Scoped API keys (#811): when configured, every non-allow-listed route
   // requires a key carrying the route's scope, inside its per-key rate
@@ -1749,6 +1769,9 @@ export function createApp(
     });
   }
 
+  if (chatApi) registerChatRoutes(app, chatApi);
+  if (statusApi) registerStatusRoutes(app, statusApi.service, { rateLimiter: statusApi.rateLimiter });
+
   return app;
 }
 
@@ -2117,6 +2140,131 @@ export async function run(): Promise<void> {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
 
+  // ── Slack/Discord payroll alert integrations (#812) ──────────────────────
+  // Routes are mounted only when the platform credentials are present; the
+  // store requires an encryption key for workspace bot tokens (falls back to
+  // the webhook encryption key). Outbox events are mapped to chat alerts with
+  // the event id as the outbox idempotency key, so replays never double-post.
+  const publicBaseUrl = (process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, "");
+  const chatAdminToken = process.env.CHAT_ADMIN_TOKEN?.trim() || process.env.STATUS_ADMIN_TOKEN?.trim() || undefined;
+  const oauthStateSecret = process.env.CHAT_OAUTH_STATE_SECRET?.trim() || undefined;
+  const chatCipher = process.env.CHAT_TOKEN_ENCRYPTION_KEY?.trim()
+    ? SecretCipher.fromEnv({ WEBHOOK_SECRET_ENCRYPTION_KEY: process.env.CHAT_TOKEN_ENCRYPTION_KEY.trim() })
+    : webhookCipher;
+  let chatApi: ChatRoutesConfig | undefined;
+  if (!chatCipher) {
+    console.warn(
+      "[indexer] CHAT_TOKEN_ENCRYPTION_KEY (or WEBHOOK_SECRET_ENCRYPTION_KEY) is unset: Slack/Discord integration routes are disabled",
+    );
+  } else {
+    const slackRedirectUri = process.env.SLACK_REDIRECT_URI?.trim() || `${publicBaseUrl}/api/integrations/slack/callback`;
+    const discordRedirectUri = process.env.DISCORD_REDIRECT_URI?.trim() || `${publicBaseUrl}/api/integrations/discord/callback`;
+    const slackClient = new SlackClient({
+      clientId: process.env.SLACK_CLIENT_ID?.trim() ?? "",
+      clientSecret: process.env.SLACK_CLIENT_SECRET?.trim() ?? "",
+      redirectUri: slackRedirectUri,
+    });
+    const discordClient = new DiscordClient({
+      clientId: process.env.DISCORD_CLIENT_ID?.trim() ?? "",
+      clientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() ?? "",
+      redirectUri: discordRedirectUri,
+    });
+    const chatStore = new SqliteChatStore(store.db, { cipher: chatCipher });
+    const slackSigningSecret = process.env.SLACK_SIGNING_SECRET?.trim();
+    const discordPublicKey = process.env.DISCORD_PUBLIC_KEY?.trim();
+    chatApi = {
+      store: chatStore,
+      lookup: storeChatLookup(store),
+      adminToken: chatAdminToken,
+      oauthStateSecret,
+      rateLimiter: new SlidingWindowRateLimiter(
+        Math.max(1, envInt("CHAT_COMMAND_RATE_LIMIT_PER_MINUTE", 10)),
+        60_000,
+      ),
+      ...(slackSigningSecret
+        ? {
+            slack: {
+              client: slackClient,
+              signingSecret: slackSigningSecret,
+              clientId: process.env.SLACK_CLIENT_ID?.trim() || undefined,
+              redirectUri: slackRedirectUri,
+            },
+          }
+        : {}),
+      ...(discordPublicKey
+        ? {
+            discord: {
+              client: discordClient,
+              publicKeyHex: discordPublicKey,
+              clientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
+              redirectUri: discordRedirectUri,
+            },
+          }
+        : {}),
+    };
+    if (!slackSigningSecret) console.warn("[indexer] SLACK_SIGNING_SECRET is unset: Slack routes are disabled");
+    if (!discordPublicKey) console.warn("[indexer] DISCORD_PUBLIC_KEY is unset: Discord routes are disabled");
+    const chatClients = { slack: slackClient, discord: discordClient };
+    store.on("event", (event: DecodedEvent) => {
+      try {
+        const alert = chatAlertEventFromEvent(
+          event,
+          event.streamId ? store.getStream(event.streamId) : undefined,
+        );
+        if (!alert) return;
+        void deliverAlertEvent({ event: alert, store: chatStore, clients: chatClients, now: Date.now }).catch(
+          (error: unknown) =>
+            console.error(
+              "[indexer] chat alert delivery failed:",
+              error instanceof Error ? error.message : String(error),
+            ),
+        );
+      } catch (error) {
+        console.error(
+          "[indexer] chat alert mapping failed:",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    });
+  }
+
+  // ── Public status and uptime API (#814) ───────────────────────────────────
+  // Snapshots are cached inside the service; the notifier drains the incident
+  // subscription queue on a timer so updates queued during a mail/webhook
+  // outage are delivered in order once the path recovers.
+  const statusService = new StatusService(store.db, {
+    collector: new StoreStatusCollector({
+      db: store.db,
+      outboxStats: () => store.outbox.stats(),
+      listWebhookDeliveries: (limit) => store.webhooks.listDeliveries(limit),
+      rpcHealth: () => manager.getHealth(),
+      rpcLatencyMs: () => manager.getRateBudget().observedLatencyMs,
+      ...(process.env.STATUS_FRONTEND_URL?.trim() ? { frontendUrl: process.env.STATUS_FRONTEND_URL.trim() } : {}),
+    }),
+    notifier: productionStatusNotifierFromEnv(process.env),
+    adminToken: process.env.STATUS_ADMIN_TOKEN?.trim() || undefined,
+  });
+  const statusRateLimiter = new RateLimiter(Math.max(1, envInt("STATUS_RATE_LIMIT_PER_MINUTE", 120)), 60_000);
+  const statusNotifyTimer = setInterval(() => {
+    void statusService
+      .flushNotifications()
+      .then((result) => {
+        if (result.delivered > 0) {
+          console.log(`[indexer] status notifications delivered=${result.delivered} pending=${result.pending}`);
+        }
+      })
+      .catch((error: unknown) =>
+        console.error(
+          "[indexer] status notification flush failed:",
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+  }, envInt("STATUS_NOTIFY_INTERVAL_MS", 30_000));
+  statusNotifyTimer.unref();
+  if (!process.env.STATUS_ADMIN_TOKEN?.trim()) {
+    console.warn("[indexer] STATUS_ADMIN_TOKEN is unset: status admin routes reject all requests");
+  }
+
   const app = createApp(
     store,
     dispatcher,
@@ -2163,7 +2311,9 @@ export async function run(): Promise<void> {
           defaultHourlyQuota: envInt("INDEXER_API_DEFAULT_HOURLY_QUOTA", 10_000),
         }
       : undefined,
-    auditExport
+    auditExport,
+    chatApi,
+    { service: statusService, rateLimiter: statusRateLimiter }
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
@@ -2225,6 +2375,7 @@ export async function run(): Promise<void> {
     stopAccepting: () => {
       shuttingDown = true;
       clearInterval(pollTimer);
+      clearInterval(statusNotifyTimer);
       retentionScheduler.stop();
       warehouseScheduler?.stop();
       analyticsRefresher.stop();

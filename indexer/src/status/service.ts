@@ -221,6 +221,11 @@ export class StatusService {
 
   // ---------- probes + snapshot ----------
 
+  /** Drops the in-memory/cached snapshot so the next read rebuilds it now. */
+  invalidateCache(): void {
+    this.cache = null;
+  }
+
   recordProbe(probe: ProbeSample): void {
     this.db
       .prepare("INSERT INTO status_probes (component, at_ms, ok, state) VALUES (?, ?, ?, ?)")
@@ -503,6 +508,7 @@ export class StatusService {
     });
     tx();
     const incident = this.getIncident(incidentId)!;
+    this.invalidateCache();
     this.enqueueForUpdate(incident.updates[incident.updates.length - 1], incident);
     return incident;
   }
@@ -524,6 +530,7 @@ export class StatusService {
     });
     tx();
     const incident = this.getIncident(incidentId)!;
+    this.invalidateCache();
     this.enqueueForUpdate(incident.updates[incident.updates.length - 1], incident);
     return incident;
   }
@@ -559,6 +566,7 @@ export class StatusService {
     });
     tx();
     const incident = this.getIncident(incidentId)!;
+    this.invalidateCache();
     this.enqueueForUpdate(incident.updates[incident.updates.length - 1], incident);
     return incident;
   }

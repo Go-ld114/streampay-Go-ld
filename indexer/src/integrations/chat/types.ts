@@ -100,6 +100,8 @@ export interface ChatPlatformClient {
   exchangeCode?(input: {
     code: string;
     redirectUri: string;
+    /** Platform installation target, e.g. Discord guild_id from the callback. */
+    externalId?: string;
   }): Promise<{ accessToken: string; externalId: string; name: string }>;
 }
 

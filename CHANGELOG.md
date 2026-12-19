@@ -10,6 +10,12 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Slack/Discord integration routes mounted in the indexer (`index.ts`):
+  install/callback with signed OAuth state, signed interaction endpoints,
+  admin-authenticated uninstall routes, production Slack Web API and Discord
+  REST v10 clients, outbox-event-to-alert mapping, and status API/status page/
+  subscription/admin routes plus a production status notifier (Resend-compatible
+  email API and SSRF-checked signed webhooks) with periodic queue flushing.
 - Public status and uptime API (#814): per-component states, indexer lag /
   last-processed metrics, aggregate webhook health, overall roll-up, ETag +
   cache headers and rate limiting, 24h/7d/90d uptime from recorded probes with
