@@ -38,6 +38,8 @@ export const COGNATE_KEYS = [
   // Proper nouns, code snippets, units and symbols migrated from the
   // benchmarks/landing/governance/listings sweep: identical in every locale.
   "payrollPlanning.diff",
+  // "Version" is the same word in German UI copy.
+  "templateHistory.version",
   "payrollPlanning.version",
   "payrollPlanning.versionShort",
   "payrollPlanning.tokenLabel",
@@ -98,6 +100,8 @@ export const COGNATE_KEYS = [
   "listings.kAtLeast",
   "listings.idLabel",
   "listings.hmac",
+  "templateJson.fieldToken",
+  "templateJson.fieldCancelable",
 ] as const satisfies readonly MessageKey[];
 
 export const COGNATE_SET: ReadonlySet<string> = new Set(COGNATE_KEYS);
