@@ -112,3 +112,14 @@ Stellar ledger history, Soroban contract state, stream parameters, and emitted c
 
 - **Off-chain travel-rule packets** (`frontend/lib/travel-rule.ts`, see [TRAVEL_RULE.md](TRAVEL_RULE.md)): Originator/beneficiary metadata (names, postal addresses, national IDs, institution names/LEIs) is strictly off-chain and operator-managed. StreamPay stores none of it on-chain, in transaction memos/events, or in OpenTelemetry traces; packets correlate with streams solely via `stream_id` and `tx_hash`.
 - **Template analytics cohort suppression** (`indexer/src/analytics/`, see [ANALYTICS.md](ANALYTICS.md)): Template adoption and outcome views aggregate by `(template_id, template_version, token)` only with no sender or recipient address dimensions. Cohorts below the small-cohort suppression threshold (`ANALYTICS_COHORT_MIN_SIZE`, default `5`) return an explicit `suppressed: true` marker rather than raw counts or zeroes that could leak small-group activity.
+
+
+## Public status API (issue #814)
+
+The public status payload contains only component states, aggregate health
+metrics (indexer lag, last-processed time, latency, webhook failure ratio and
+pending count), uptime percentages, incident and maintenance metadata. It never
+contains tenant identifiers, Stellar addresses, email addresses, webhook target
+URLs, or amounts. Subscription targets are stored server-side with
+`Cache-Control: no-store` on subscription responses and are never included in
+the public snapshot.
