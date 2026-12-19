@@ -108,19 +108,15 @@ Stellar ledger history, Soroban contract state, stream parameters, and emitted c
 1. **SQLite WAL & Snapshots**: Erased or redacted rows may persist in SQLite write-ahead log (WAL) frames until a checkpoint (`PRAGMA wal_checkpoint(TRUNCATE)`) or in filesystem/cloud volume snapshots until those snapshots age out of the backup rotation window.
 2. **Point-in-Time Recovery (PITR)**: Restoring an older database snapshot will reintroduce records that were erased after that snapshot was taken; operators should re-run `store.retention.run({ dryRun: false })` immediately after any PITR restore.
 3. **External Trace & Log Sinks**: OTLP collectors (Jaeger/Tempo) and centralized log aggregators are governed by their own backend retention policies.
+
 ## 6. Off-Chain Travel-Rule Metadata & Analytics Cohort Suppression
 
 - **Off-chain travel-rule packets** (`frontend/lib/travel-rule.ts`, see [TRAVEL_RULE.md](TRAVEL_RULE.md)): Originator/beneficiary metadata (names, postal addresses, national IDs, institution names/LEIs) is strictly off-chain and operator-managed. StreamPay stores none of it on-chain, in transaction memos/events, or in OpenTelemetry traces; packets correlate with streams solely via `stream_id` and `tx_hash`.
 - **Template analytics cohort suppression** (`indexer/src/analytics/`, see [ANALYTICS.md](ANALYTICS.md)): Template adoption and outcome views aggregate by `(template_id, template_version, token)` only with no sender or recipient address dimensions. Cohorts below the small-cohort suppression threshold (`ANALYTICS_COHORT_MIN_SIZE`, default `5`) return an explicit `suppressed: true` marker rather than raw counts or zeroes that could leak small-group activity.
 
+---
 
-## Chat integrations (Slack / Discord, issue #812)
+## Related documentation
 
-Payroll alert messages in Slack or Discord are visible to everyone in the
-channel. By default amounts are **omitted** from chat messages and Stellar
-addresses are truncated (`GAAAAA…BBBB`); only a workspace that explicitly opts
-in (`showAmounts = true`) sees amounts in smallest units. Explorer links and
-event idempotency keys are still included. Workspace bot tokens are stored
-AES-256-GCM encrypted (`spwsec:v1:…`) and cleared on uninstall or platform
-revocation. Slash commands only return streams whose sender or recipient is in
-the workspace's linked addresses, and command responses are ephemeral.
+- [DATA_PROCESSING_INVENTORY.md](./DATA_PROCESSING_INVENTORY.md) — per-category inventory mapping each data class to where it is processed, stored, retained, and redacted, grounded in source.
+- [docs/PRIVACY_CLAIMS_ANALYSIS.md](./PRIVACY_CLAIMS_ANALYSIS.md) — privacy claims analysis.
