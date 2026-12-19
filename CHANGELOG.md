@@ -10,6 +10,14 @@ interface: they are only ever appended to, never renumbered or reused.
 ## [Unreleased]
 
 ### Added
+- Public status and uptime API (#814): per-component states, indexer lag /
+  last-processed metrics, aggregate webhook health, overall roll-up, ETag +
+  cache headers and rate limiting, 24h/7d/90d uptime from recorded probes with
+  documented methodology, incident and maintenance admin handlers with a
+  90-day public timeline, email/webhook subscriptions with confirm/unsubscribe,
+  ordered queued notifications deduped on incident-update id with signed
+  webhooks, configurable thresholds, last-known stale handling, no-JS status
+  page (`frontend/app/status/page.tsx`) and docs in `docs/STATUS.md`.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.
