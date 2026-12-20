@@ -78,6 +78,10 @@ import {
   buildAuditBundle,
   decodeAuditCursor,
 } from "./audit/audit-export.js";
+import { StatusService, RateLimiter } from "./status/service.js";
+import { registerStatusRoutes } from "./status/http.js";
+import { StoreStatusCollector } from "./status/collector.js";
+import { productionStatusNotifierFromEnv } from "./status/notifier.js";
 
 /** Express types a path parameter as `string | string[]`; routes take one id. */
 function routeId(req: express.Request, name = "id"): string {
@@ -345,7 +349,8 @@ export function createApp(
   anomalyApi?: AnomalyApiConfig,
   analyticsApi?: AnalyticsApiConfig,
   apiKeysApi?: ApiKeysApiConfig,
-  auditExport?: AuditExportConfig
+  auditExport?: AuditExportConfig,
+  statusApi?: { service: StatusService; rateLimiter?: RateLimiter }
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -1749,6 +1754,14 @@ export function createApp(
     });
   }
 
+  // Public status and uptime API (#814): `/api/status`, `/status`,
+  // subscription confirm/unsubscribe and the admin incident routes.
+  if (statusApi) {
+    registerStatusRoutes(app, statusApi.service, {
+      ...(statusApi.rateLimiter ? { rateLimiter: statusApi.rateLimiter } : {}),
+    });
+  }
+
   return app;
 }
 
@@ -2117,6 +2130,46 @@ export async function run(): Promise<void> {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
 
+  // ── Public status and uptime API (#814) ───────────────────────────────────
+  // Snapshots are cached inside the service; the notifier drains the incident
+  // subscription queue on a timer so updates queued during a mail/webhook
+  // outage are delivered in order once the path recovers.
+  const publicBaseUrl = (process.env.PUBLIC_BASE_URL ?? `http://localhost:${port}`).replace(/\/$/, "");
+  const statusAdminToken = process.env.STATUS_ADMIN_TOKEN?.trim() || undefined;
+  const statusService = new StatusService(store.db, {
+    collector: new StoreStatusCollector({
+      db: store.db,
+      outboxStats: () => store.outbox.stats(),
+      listWebhookDeliveries: (limit) => store.webhooks.listDeliveries(limit),
+      rpcHealth: () => manager.getHealth(),
+      rpcLatencyMs: () => manager.getRateBudget().observedLatencyMs,
+      ...(process.env.STATUS_FRONTEND_URL?.trim() ? { frontendUrl: process.env.STATUS_FRONTEND_URL.trim() } : {}),
+    }),
+    notifier: productionStatusNotifierFromEnv(process.env),
+    adminToken: statusAdminToken,
+    publicBaseUrl,
+  });
+  const statusRateLimiter = new RateLimiter(Math.max(1, envInt("STATUS_RATE_LIMIT_PER_MINUTE", 120)), 60_000);
+  const statusNotifyTimer = setInterval(() => {
+    void statusService
+      .flushNotifications()
+      .then((result) => {
+        if (result.delivered > 0) {
+          console.log(`[indexer] status notifications delivered=${result.delivered} pending=${result.pending}`);
+        }
+      })
+      .catch((error: unknown) =>
+        console.error(
+          "[indexer] status notification flush failed:",
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+  }, envInt("STATUS_NOTIFY_INTERVAL_MS", 30_000));
+  statusNotifyTimer.unref();
+  if (!statusAdminToken) {
+    console.warn("[indexer] STATUS_ADMIN_TOKEN is unset: status admin routes reject all requests");
+  }
+
   const app = createApp(
     store,
     dispatcher,
@@ -2163,7 +2216,8 @@ export async function run(): Promise<void> {
           defaultHourlyQuota: envInt("INDEXER_API_DEFAULT_HOURLY_QUOTA", 10_000),
         }
       : undefined,
-    auditExport
+    auditExport,
+    { service: statusService, rateLimiter: statusRateLimiter }
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
@@ -2225,6 +2279,7 @@ export async function run(): Promise<void> {
     stopAccepting: () => {
       shuttingDown = true;
       clearInterval(pollTimer);
+      clearInterval(statusNotifyTimer);
       retentionScheduler.stop();
       warehouseScheduler?.stop();
       analyticsRefresher.stop();

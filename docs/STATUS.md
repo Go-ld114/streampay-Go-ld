@@ -77,8 +77,14 @@ calls are rejected.
 ## Subscriptions and notifications
 
 - `handleSubscribe({kind: "email" | "webhook", target})` validates the target
-  (email or https URL) and returns 202 with `confirmToken` and
-  `unsubscribeToken`; duplicate targets return the same subscription.
+  (email or https URL) and returns 202 with `{id, kind, confirmed,
+  status: "pending_confirmation"}`; duplicate targets return the same
+  subscription and resend the confirmation. **The confirm and unsubscribe
+  tokens are never in the HTTP response:** they are secrets that prove control
+  of the target, so they are delivered only to the target itself (email body or
+  signed webhook body). With no delivery channel configured the call returns
+  503 `confirmation_unavailable` and the caller still gets no token. The route
+  is rate limited per client like `GET /api/status`.
 - `handleConfirmSubscription(token)` activates it once (404 if unknown or
   already confirmed). `handleUnsubscribe(token)` removes it.
 - Confirmed subscribers are queued per incident update in
@@ -98,3 +104,43 @@ timeline and maintenance without any client JavaScript. When the API is
 unreachable it renders an honest error state instead of a cached green status.
 `renderStatusPageHtml()` provides the same no-JS fallback in the indexer for
 proxied deployments.
+
+## Mounted routes and production notifier
+
+`registerStatusRoutes` (`indexer/src/status/http.ts`) is called from
+`createApp` in `indexer/src/index.ts`:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/status` | Public snapshot with `ETag`, cache headers and per-client rate limit (`STATUS_RATE_LIMIT_PER_MINUTE`, default 120/min → 429 + `Retry-After`). |
+| `GET /status` | Server-rendered HTML status page (no-JS fallback with stale warning). |
+| `POST /api/status/subscriptions` | Body `{ "kind": "email" \| "webhook", "target": "…" }`; rate limited, returns no tokens (see above). |
+| `GET /api/status/subscriptions/confirm?token=…` | Confirms a subscription once. |
+| `GET /api/status/subscriptions/unsubscribe?token=…` | Removes a subscription. |
+| `POST /api/admin/status/incidents` | Admin bearer (`STATUS_ADMIN_TOKEN`); opens an incident and queues subscriber updates. |
+| `POST /api/admin/status/incidents/:id/updates` | Admin bearer; appends an update / resolves. |
+| `POST /api/admin/status/maintenance` | Admin bearer; schedules a maintenance window (UTC-normalized). |
+
+`run()` builds `StoreStatusCollector` (`collector.ts`) from the indexer store:
+last ledger close time and lag from `events`, API latency from a cheap `SELECT 1`,
+webhook failure rate and pending count from `store.webhooks.listDeliveries`,
+RPC endpoint health and observed latency from the shared RPC manager, and an
+optional frontend probe when `STATUS_FRONTEND_URL` is set. It reads only
+aggregate data, never tenant, address or amount columns.
+
+`ProductionStatusNotifier` (`notifier.ts`) is the concrete `IncidentNotifier`:
+
+- **Email** posts to a Resend-compatible HTTP API (`STATUS_EMAIL_API_URL`,
+  default `https://api.resend.com/emails`) with `STATUS_EMAIL_API_KEY` (or
+  `RESEND_API_KEY`) and `STATUS_EMAIL_FROM`. Without a key it throws, so queued
+  rows stay pending rather than being marked delivered.
+- **Webhook** validates the target with `validateWebhookUrl` (SSRF protection),
+  posts the signed payload (`x-streampay-signature: sha256=<HMAC>` and
+  `x-streampay-update-id`), and throws on non-2xx so the queue keeps update
+  order.
+
+`run()` flushes the notification queue every `STATUS_NOTIFY_INTERVAL_MS`
+(default 30 s) and stops the timer during graceful shutdown. Confirmation and
+unsubscribe links use `PUBLIC_BASE_URL` (default `http://localhost:$PORT`).
+Admin incident and maintenance writes invalidate the cached status snapshot so
+the public API reflects the change immediately.

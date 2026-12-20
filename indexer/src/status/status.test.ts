@@ -57,6 +57,7 @@ function makeService(
     snapshotTtlMs: overrides.snapshotTtlMs ?? 15_000,
     retentionDays: 90,
     adminToken: overrides.adminToken ?? "admin-secret",
+    publicBaseUrl: "https://status.example.test",
   });
   return {
     db,
@@ -408,24 +409,46 @@ describe("incidents, maintenance, subscriptions and notifications", () => {
 
   it("confirms/unsubscribes subscriptions and queues updates in order until delivery recovers", async () => {
     const sent: { kind: string; to?: string; url?: string; updateId: string; body?: string; headers?: Record<string, string> }[] = [];
+    const confirmations: { kind: string; to?: string; url?: string; text?: string; body?: string }[] = [];
     let failNotifications = true;
     const notifier: IncidentNotifier = {
       async sendEmail(msg) {
         if (failNotifications) throw new Error("mail outage");
+        if (msg.updateId.startsWith("subscription-confirm-")) {
+          confirmations.push({ kind: "email", to: msg.to, text: msg.text });
+          return;
+        }
         sent.push({ kind: "email", to: msg.to, updateId: msg.updateId });
       },
       async sendWebhook(msg) {
         if (failNotifications) throw new Error("webhook outage");
+        if ((msg.headers["x-streampay-update-id"] ?? "").startsWith("subscription-confirm-")) {
+          confirmations.push({ kind: "webhook", url: msg.url, body: msg.body });
+          return;
+        }
         sent.push({ kind: "webhook", url: msg.url, updateId: msg.headers["x-streampay-update-id"], body: msg.body, headers: msg.headers });
       },
     };
     const { service, setClock } = makeService({ notifier });
     const headers = { authorization: "Bearer admin-secret" };
 
-    const emailSub = service.handleSubscribe({ kind: "email", target: "ops@example.com" });
+    failNotifications = false;
+    const emailSub = await service.handleSubscribe({ kind: "email", target: "ops@example.com" });
     assert.equal(emailSub.status, 202);
-    const emailBody = JSON.parse(emailSub.body) as { confirmToken: string; unsubscribeToken: string; confirmed: boolean };
+    const emailBody = JSON.parse(emailSub.body) as Record<string, unknown>;
     assert.equal(emailBody.confirmed, false);
+    assert.equal(emailBody.status, "pending_confirmation");
+    // Secrets never travel in the response; only the target receives them.
+    assert.equal(emailBody.confirmToken, undefined);
+    assert.equal(emailBody.unsubscribeToken, undefined);
+    assert.equal(confirmations.length, 1);
+    assert.equal(confirmations[0].to, "ops@example.com");
+    const confirmToken = /confirm\?token=([0-9a-f]+)/.exec(confirmations[0].text ?? "")?.[1] ?? "";
+    const unsubscribeToken = /unsubscribe\?token=([0-9a-f]+)/.exec(confirmations[0].text ?? "")?.[1] ?? "";
+    assert.match(confirmToken, /^[0-9a-f]{48}$/);
+    assert.match(unsubscribeToken, /^[0-9a-f]{48}$/);
+    assert.notEqual(confirmToken, unsubscribeToken);
+    failNotifications = true;
     // Unconfirmed subscribers receive nothing.
     const unconfirmedIncident = service.openIncident({
       title: "Unconfirmed check",
@@ -437,18 +460,18 @@ describe("incidents, maintenance, subscriptions and notifications", () => {
     assert.equal(service.getIncident(unconfirmedIncident.id)?.updates.length, 1);
 
     assert.equal(service.handleConfirmSubscription("wrong-token").status, 404);
-    assert.equal(service.handleConfirmSubscription(emailBody.confirmToken).status, 200);
+    assert.equal(service.handleConfirmSubscription(confirmToken).status, 200);
     // Confirming again is a no-op (already confirmed).
-    assert.equal(service.handleConfirmSubscription(emailBody.confirmToken).status, 404);
+    assert.equal(service.handleConfirmSubscription(confirmToken).status, 404);
 
     const webhookSub = service.subscribe({ kind: "webhook", target: "https://hooks.example.com/status" });
     assert.equal(service.confirmSubscription(webhookSub.confirmToken), true);
     const duplicate = service.subscribe({ kind: "webhook", target: "https://hooks.example.com/status" });
     assert.equal(duplicate.id, webhookSub.id);
 
-    const invalid = service.handleSubscribe({ kind: "webhook", target: "http://insecure.example.com/hook" });
+    const invalid = await service.handleSubscribe({ kind: "webhook", target: "http://insecure.example.com/hook" });
     assert.equal(invalid.status, 400);
-    assert.equal(service.handleSubscribe({ kind: "email", target: "not-an-email" }).status, 400);
+    assert.equal((await service.handleSubscribe({ kind: "email", target: "not-an-email" })).status, 400);
 
     // Incident + update while the notification path is down: all queued in order.
     const incidentRes = service.handleAdminCreateIncident(
@@ -504,8 +527,8 @@ describe("incidents, maintenance, subscriptions and notifications", () => {
     assert.equal(service.pendingNotifications().every((r) => r.status === "delivered"), true);
 
     // Unsubscribe removes the subscriber; subsequent updates only reach the webhook.
-    assert.equal(service.handleUnsubscribe(emailBody.unsubscribeToken).status, 200);
-    assert.equal(service.handleUnsubscribe(emailBody.unsubscribeToken).status, 404);
+    assert.equal(service.handleUnsubscribe(unsubscribeToken).status, 200);
+    assert.equal(service.handleUnsubscribe(unsubscribeToken).status, 404);
     const before = sent.length;
     service.addIncidentUpdate(incident.id, { status: "resolved", message: "Post-unsubscribe" });
     const flush = await service.flushNotifications();
@@ -513,6 +536,34 @@ describe("incidents, maintenance, subscriptions and notifications", () => {
     const newSends = sent.slice(before);
     assert.equal(newSends.length, 1);
     assert.equal(newSends[0].kind, "webhook");
+  });
+
+  it("never returns subscription tokens and fails closed without a delivery channel", async () => {
+    const { service } = makeService();
+    const res = await service.handleSubscribe({ kind: "email", target: "ops@example.com" });
+    assert.equal(res.status, 503);
+    const body = JSON.parse(res.body) as Record<string, unknown>;
+    assert.equal(body.status, "confirmation_unavailable");
+    assert.equal(body.confirmToken, undefined);
+    assert.equal(body.unsubscribeToken, undefined);
+
+    // The caller cannot confirm a subscription it does not own: it has no token.
+    const guessed = service.handleConfirmSubscription("0".repeat(48));
+    assert.equal(guessed.status, 404);
+
+    const limiter = new RateLimiter(1, 60_000, () => NOW);
+    const limited = await service.handleSubscribe(
+      { kind: "email", target: "ops@example.com" },
+      { headers: { "x-forwarded-for": "203.0.113.9" } },
+      limiter,
+    );
+    assert.equal(limited.status, 503);
+    const blocked = await service.handleSubscribe(
+      { kind: "email", target: "ops@example.com" },
+      { headers: { "x-forwarded-for": "203.0.113.9" } },
+      limiter,
+    );
+    assert.equal(blocked.status, 429);
   });
 
   it("signs webhook payloads consistently with HMAC-SHA256", () => {

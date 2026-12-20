@@ -40,6 +40,7 @@ import RumPage from "@/app/rum/page";
 import DocsPage from "@/app/docs/page";
 import ComparePage from "@/app/compare/page";
 import ListingsPage from "@/app/listings/page";
+import StatusPage from "@/app/status/page";
 
 const RECIPIENT = "GCATS5YOVB6ROX2WUNKGNQ2MP3GMXDMKSG2O4N5CLX3A6W4PZGZZI55U";
 
@@ -258,15 +259,38 @@ beforeEach(() => {
       const url = String(input);
       const body = url.includes("/api/webhooks")
         ? []
-        : {
-            enabled: true,
-            summary: [],
-            listings: [],
-            items: [],
-            data: [],
-            subscriptions: [],
-            staleness: null,
-          };
+        : url.includes("/api/status")
+          ? {
+              generatedAt: "2026-01-15T12:00:00.000Z",
+              stale: false,
+              lastSuccessfulAt: "2026-01-15T12:00:00.000Z",
+              overall: "operational",
+              components: [
+                {
+                  id: "indexer",
+                  state: "operational",
+                  lastCheckedAt: "2026-01-15T12:00:00.000Z",
+                  metrics: {
+                    ledgerLagSeconds: 2,
+                    lastProcessedAt: "2026-01-15T11:59:58.000Z",
+                    webhookFailureRate: 0,
+                    webhookPending: 0,
+                  },
+                },
+              ],
+              uptime: { indexer: { hours24: 100, days7: 99.9, days90: 99.9 } },
+              incidents: [],
+              maintenance: [],
+            }
+          : {
+              enabled: true,
+              summary: [],
+              listings: [],
+              items: [],
+              data: [],
+              subscriptions: [],
+              staleness: null,
+            };
       return { ok: true, status: 200, json: async () => body };
     })
   );
@@ -435,6 +459,13 @@ describe("real-route WCAG 2.2 AA gate (#842)", () => {
   it("/listings renders the real page with no axe violations", async () => {
     await renderPage(<ListingsPage />);
     await expectNoAxeViolations("/listings");
+  });
+
+  it("/status renders the real page with no axe violations", async () => {
+    const page = await StatusPage();
+    await renderPage(page);
+    expect(container.querySelector("h1")?.textContent).toBeTruthy();
+    await expectNoAxeViolations("/status");
   });
 });
 

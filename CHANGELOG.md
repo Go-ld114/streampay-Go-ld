@@ -18,6 +18,15 @@ interface: they are only ever appended to, never renumbered or reused.
   ordered queued notifications deduped on incident-update id with signed
   webhooks, configurable thresholds, last-known stale handling, no-JS status
   page (`frontend/app/status/page.tsx`) and docs in `docs/STATUS.md`.
+- Status API wired into the running indexer: `registerStatusRoutes` is mounted
+  from `createApp`, `run()` builds the store collector and production notifier,
+  flushes the notification queue on a timer and stops it on shutdown.
+
+### Security
+- Status subscriptions no longer return the confirm/unsubscribe tokens to the
+  caller. The tokens go only to the target address (email or signed webhook),
+  so an unauthenticated caller cannot confirm or remove someone else's status
+  subscription. With no delivery channel the request returns 503 and no token.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.

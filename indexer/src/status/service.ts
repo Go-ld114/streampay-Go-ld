@@ -49,6 +49,8 @@ export interface StatusServiceDeps {
   snapshotTtlMs?: number;
   retentionDays?: number;
   adminToken?: string;
+  /** Public origin used to build confirmation and unsubscribe links. */
+  publicBaseUrl?: string;
 }
 
 export interface HttpResult {
@@ -816,20 +818,75 @@ export class StatusService {
     };
   }
 
-  handleSubscribe(body: { kind?: string; target?: string }): HttpResult {
+  /**
+   * Confirmation and unsubscribe tokens are secrets that prove control of the
+   * target. They are delivered only to the target itself (email or webhook)
+   * and are never returned in the HTTP response, so an unauthenticated caller
+   * cannot confirm or unsubscribe a subscription for someone else's address.
+   */
+  private async deliverConfirmation(sub: {
+    id: string;
+    kind: "email" | "webhook";
+    target: string;
+    confirmToken: string;
+    unsubscribeToken: string;
+  }): Promise<void> {
+    const notifier = this.deps.notifier;
+    if (!notifier) throw new Error("subscription delivery is not configured");
+    const base = (this.deps.publicBaseUrl ?? "").replace(/\/$/, "");
+    const confirmUrl = `${base}/api/status/subscriptions/confirm?token=${sub.confirmToken}`;
+    const unsubscribeUrl = `${base}/api/status/subscriptions/unsubscribe?token=${sub.unsubscribeToken}`;
+    const deliveryId = newId("ntf");
+    const updateId = `subscription-confirm-${sub.id}`;
+    if (sub.kind === "email") {
+      await notifier.sendEmail({
+        to: sub.target,
+        subject: "[StreamPay status] Confirm your incident notifications",
+        text: `Confirm this status subscription:\n${confirmUrl}\n\nUnsubscribe:\n${unsubscribeUrl}`,
+        updateId,
+        deliveryId,
+      });
+      return;
+    }
+    const row = this.db
+      .prepare("SELECT secret FROM status_subscriptions WHERE id = ?")
+      .get(sub.id) as { secret: string | null } | undefined;
+    const body = JSON.stringify({
+      type: "subscription_confirmation",
+      subscriptionId: sub.id,
+      confirmUrl,
+      unsubscribeUrl,
+    });
+    await notifier.sendWebhook({
+      url: sub.target,
+      body,
+      headers: {
+        "content-type": "application/json",
+        "x-streampay-signature": signWebhookPayload(row?.secret ?? "", body),
+        "x-streampay-update-id": updateId,
+        "x-streampay-delivery-id": deliveryId,
+      },
+    });
+  }
+
+  async handleSubscribe(
+    body: { kind?: string; target?: string },
+    request: { headers?: Record<string, string | string[] | undefined> } = {},
+    limiter?: RateLimiter,
+  ): Promise<HttpResult> {
+    if (limiter) {
+      const key = headerValue(request.headers ?? {}, "x-forwarded-for")?.split(",")[0]?.trim() || "anonymous";
+      if (!limiter.allow(key)) {
+        return {
+          status: 429,
+          headers: { "content-type": "application/json; charset=utf-8", "retry-after": "30" },
+          body: JSON.stringify({ error: "rate_limited" }),
+        };
+      }
+    }
+    let sub: ReturnType<StatusService["subscribe"]>;
     try {
-      const sub = this.subscribe({ kind: body.kind as "email" | "webhook", target: body.target ?? "" });
-      return {
-        status: sub.confirmed ? 200 : 202,
-        headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-        body: JSON.stringify({
-          id: sub.id,
-          kind: sub.kind,
-          confirmed: sub.confirmed,
-          confirmToken: sub.confirmToken,
-          unsubscribeToken: sub.unsubscribeToken,
-        }),
-      };
+      sub = this.subscribe({ kind: body.kind as "email" | "webhook", target: body.target ?? "" });
     } catch (error) {
       return {
         status: 400,
@@ -837,6 +894,24 @@ export class StatusService {
         body: JSON.stringify({ error: (error as Error).message }),
       };
     }
+    let confirmationSent = true;
+    if (!sub.confirmed) {
+      try {
+        await this.deliverConfirmation(sub);
+      } catch {
+        confirmationSent = false;
+      }
+    }
+    return {
+      status: sub.confirmed ? 200 : confirmationSent ? 202 : 503,
+      headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+      body: JSON.stringify({
+        id: sub.id,
+        kind: sub.kind,
+        confirmed: sub.confirmed,
+        status: sub.confirmed ? "confirmed" : confirmationSent ? "pending_confirmation" : "confirmation_unavailable",
+      }),
+    };
   }
 
   handleConfirmSubscription(token: string | undefined): HttpResult {
