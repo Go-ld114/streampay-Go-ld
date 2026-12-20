@@ -467,12 +467,16 @@ describe("RpcManager deterministic fake-clock transitions", () => {
 
     const mgr = makeManager({
       failureThreshold: 2,
+      healthCheckIntervalMs: 10_000,
     });
+    mgr.start();
 
-    // 1. Primary fails repeatedly and crosses failure threshold
+    // 1. Primary fails repeatedly and crosses failure threshold. Routing
+    //    avoids an endpoint after its first failure, so the periodic health
+    //    check records the second failure against the same endpoint.
     primary.behavior = { type: "network-error" };
     try { await mgr.getLatestLedger(); } catch {}
-    try { await mgr.getLatestLedger(); } catch {}
+    await tickAsync(10_000);
 
     const health1 = mgr.getHealth();
     const primHealth1 = health1.find((h) => h.url === "http://primary");
