@@ -396,20 +396,42 @@ test("proto/registry freshness gate: events.proto mirrors registry.json and gene
     name: m[1],
     value: Number(m[2]),
   }));
-  const protoKeys = enumNames
-    .filter((e) => e.name !== "EVENT_NAME_UNSPECIFIED")
-    .map((e) => e.name.toLowerCase());
+  const protoEntries = enumNames.filter((e) => e.name !== "EVENT_NAME_UNSPECIFIED");
+  const protoKeys = protoEntries.map((e) => e.name.toLowerCase()).sort();
   const registryKeys = Object.values(registry.events)
     .map((e) => e.event_key)
     .sort();
   assert.deepEqual(protoKeys, registryKeys, "proto EventName enum must list every registry event key");
   assert.deepEqual(protoKeys, [...ALL_CONTRACT_EVENT_NAMES].sort(), "proto enum must match generated/events.ts");
   assert.equal(registry.registry_version, 1);
-  // Enum numbering is dense from 1 (0 is the proto3 unspecified value).
-  assert.deepEqual(
-    enumNames.filter((e) => e.name !== "EVENT_NAME_UNSPECIFIED").map((e) => e.value),
-    registryKeys.map((_key, i) => i + 1)
-  );
+  // Enum numbering never repeats and never leaves a hole above 0 (the proto3
+  // unspecified value) — but the block is append only, so it is not in
+  // alphabetical order and the numbers are not handed out in registry order.
+  const numbers = protoEntries.map((e) => e.value).sort((a, b) => a - b);
+  assert.deepEqual(numbers, numbers.map((_value, i) => i + 1), "enum numbers must be unique and dense from 1");
+  // Keys that joined the registry after the first 62 keep the numbers they were
+  // appended with, so an existing number never moves under a client's feet.
+  const appended: Record<string, number> = {
+    merge_stream: 63,
+    migration_exported: 64,
+    migration_finalized: 65,
+    migration_imported: 66,
+    reputation_updated: 67,
+    split_stream: 68,
+    stream_nft_link_failed: 69,
+    stream_nft_minted: 70,
+    stream_swept: 71,
+    swap_executed: 72,
+    swap_proposed: 73,
+    swap_unwound: 74,
+    template_deprecated: 75,
+    template_registered: 76,
+    template_superseded: 77,
+  };
+  for (const [key, value] of Object.entries(appended)) {
+    const entry = protoEntries.find((e) => e.name.toLowerCase() === key);
+    assert.equal(entry?.value, value, `${key} must keep its appended number ${value}`);
+  }
 
   // StreamEvent fields: number, proto type and name, in proto order.
   const messageBlock = proto.match(/message StreamEvent \{([\s\S]*?)\n\}/);

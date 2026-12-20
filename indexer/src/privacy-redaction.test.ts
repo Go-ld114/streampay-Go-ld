@@ -100,7 +100,7 @@ function seedPrivacyStore(): StreamStore {
       ledger: 102,
       ledgerClosedAt: "2026-01-01T00:02:00Z",
       contractId: TOKEN_ADDR,
-      name: "refund_target_changed",
+      name: "stream_refund_target_changed",
       streamId: "1",
       data: {
         new_target: REFUND_TARGET,
@@ -385,7 +385,8 @@ describe("API boundary redaction matrix: public listing", () => {
         assert.equal(s.streamId, "1");
         assert.equal(s.token, TOKEN_ADDR);
         assert.equal(s.deposit, "1000");
-        assert.equal(s.withdrawn, "250");
+        // 250 withdrawn, then the cancel pays out the remaining 250.
+        assert.equal(s.withdrawn, "500");
         assert.equal(s.startTime, "1000");
         assert.equal(s.endTime, "2000");
         assert.equal(s.status, "cancelled");
@@ -556,20 +557,24 @@ describe("API boundary redaction matrix: event feed", () => {
           const nodes = res.data.data[surface.rootField].edges.map((e: any) => e.node);
           assert.equal(nodes.length, 4);
 
+          // GraphQL types the event payload as a JSON string (see the
+          // `payload: String` field in src/graphql/schema.ts).
           const created = nodes.find((n: any) => n.eventType === "stream_created");
-          assert.equal(created.payload.sender, "GAAAAAAA...");
-          assert.equal(created.payload.recipient, "GCCCCCCC...");
+          const createdPayload = JSON.parse(created.payload);
+          assert.equal(createdPayload.sender, "GAAAAAAA...");
+          assert.equal(createdPayload.recipient, "GCCCCCCC...");
           // Pinned code behavior: `token` is in ADDRESS_KEYS so event payloads redact it.
-          assert.equal(created.payload.token, "CAAAAAAA...");
-          assert.equal(created.payload.deposit, "1000");
-          assert.equal(created.payload.cancelable, true);
+          assert.equal(createdPayload.token, "CAAAAAAA...");
+          assert.equal(createdPayload.deposit, "1000");
+          assert.equal(createdPayload.cancelable, true);
 
-          const targetChanged = nodes.find((n: any) => n.eventType === "refund_target_changed");
-          assert.equal(targetChanged.payload.new_target, "GDDDDDDD...");
-          assert.equal(targetChanged.payload.changed_by, "GAAAAAAA...");
+          const targetChanged = nodes.find((n: any) => n.eventType === "stream_refund_target_changed");
+          const targetChangedPayload = JSON.parse(targetChanged.payload);
+          assert.equal(targetChangedPayload.new_target, "GDDDDDDD...");
+          assert.equal(targetChangedPayload.changed_by, "GAAAAAAA...");
 
           const cancelled = nodes.find((n: any) => n.eventType === "stream_cancelled");
-          assert.equal(cancelled.payload.cancelled_by, "GEEEEEEE...");
+          assert.equal(JSON.parse(cancelled.payload).cancelled_by, "GEEEEEEE...");
 
           // Wire-level JSON leak check across all 4 events
           for (const leaked of [SENDER_A, RECIPIENT_A, REFUND_TARGET, CANCELLED_BY, TOKEN_ADDR]) {
@@ -588,10 +593,10 @@ describe("API boundary redaction matrix: event feed", () => {
           const res = await postGraphQL(port, surface.queryId, { streamId: "1", first: 20 });
           assert.equal(res.status, 200);
           const nodes = res.data.data[surface.rootField].edges.map((e: any) => e.node);
-          const created = nodes.find((n: any) => n.eventType === "stream_created");
-          assert.equal(created.payload.sender, SENDER_A);
-          assert.equal(created.payload.recipient, RECIPIENT_A);
-          assert.equal(created.payload.token, TOKEN_ADDR);
+          const created = JSON.parse(nodes.find((n: any) => n.eventType === "stream_created").payload);
+          assert.equal(created.sender, SENDER_A);
+          assert.equal(created.recipient, RECIPIENT_A);
+          assert.equal(created.token, TOKEN_ADDR);
         });
       } finally {
         store.close();

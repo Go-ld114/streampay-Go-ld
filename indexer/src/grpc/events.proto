@@ -58,9 +58,14 @@ package streampay.indexer.v1;
 option go_package = "github.com/Neziahtech/streampay/indexer/grpc";
 
 // Mirror of the canonical registry's event keys
-// (schemas/events/registry.json, registry v1; 62 events).
-// Alphabetical order, matching ALL_CONTRACT_EVENT_NAMES in
-// src/generated/events.ts. EVENT_NAME_UNSPECIFIED is the proto3 zero value.
+// (schemas/events/registry.json, registry v1; 77 events).
+// Matching ALL_CONTRACT_EVENT_NAMES in src/generated/events.ts.
+// EVENT_NAME_UNSPECIFIED is the proto3 zero value.
+//
+// Append only: 1..62 are the original keys in alphabetical order. The 15 keys
+// added later take the next free numbers (63..77) and are listed after the
+// block so an existing number never moves. `StreamEvent.name` carries the key
+// as a string on the wire, so the numbering is a name table, not payload data.
 enum EventName {
   EVENT_NAME_UNSPECIFIED = 0;
   ADVANCE_DRAWN = 1;
@@ -125,6 +130,23 @@ enum EventName {
   UPGRADE_CANCELLED = 60;
   UPGRADE_PROPOSED = 61;
   WITHDRAWN = 62;
+
+  // Added after the original 62 keys, in alphabetical order.
+  MERGE_STREAM = 63;
+  MIGRATION_EXPORTED = 64;
+  MIGRATION_FINALIZED = 65;
+  MIGRATION_IMPORTED = 66;
+  REPUTATION_UPDATED = 67;
+  SPLIT_STREAM = 68;
+  STREAM_NFT_LINK_FAILED = 69;
+  STREAM_NFT_MINTED = 70;
+  STREAM_SWEPT = 71;
+  SWAP_EXECUTED = 72;
+  SWAP_PROPOSED = 73;
+  SWAP_UNWOUND = 74;
+  TEMPLATE_DEPRECATED = 75;
+  TEMPLATE_REGISTERED = 76;
+  TEMPLATE_SUPERSEDED = 77;
 }
 
 // One indexed event, as delivered on the wire.

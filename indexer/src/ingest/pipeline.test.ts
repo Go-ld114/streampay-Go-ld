@@ -549,17 +549,18 @@ describe("IngestSequencer ledger gap detection and telemetry (Issue #483)", () =
     // 1. Interior backfill: backfill [123..126] inside [120..129]
     sequencer.backfillWindow({ from: 123, to: 126 });
 
-    // Must split into two residual gaps: [120..122] (size 3) and [127..129] (size 4) totalling 7
+    // Must split into two residual gaps: [120..122] (size 3) and [127..129]
+    // (size 3), so the four backfilled ledgers 123..126 are the only ones gone.
     assert.equal(sequencer.activeGaps.length, 2, "interior backfill must split into 2 residual gaps");
     assert.equal(sequencer.activeGaps[0].from, 120);
     assert.equal(sequencer.activeGaps[0].to, 122);
     assert.equal(sequencer.activeGaps[0].size, 3);
     assert.equal(sequencer.activeGaps[1].from, 127);
     assert.equal(sequencer.activeGaps[1].to, 129);
-    assert.equal(sequencer.activeGaps[1].size, 4);
+    assert.equal(sequencer.activeGaps[1].size, 3);
 
     const totalResidual = sequencer.activeGaps.reduce((acc, g) => acc + g.size, 0);
-    assert.equal(totalResidual, 7, "residual gaps must total 7 ledgers");
+    assert.equal(totalResidual, 6, "residual gaps must total 6 ledgers");
 
     // 2. Repeated partial overlaps:
     // Backfill prefix of first gap: [120..120] -> residual [121..122] (size 2)
