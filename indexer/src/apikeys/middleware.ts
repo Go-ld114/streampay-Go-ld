@@ -65,6 +65,12 @@ export const DEFAULT_HOURLY_QUOTA = 10_000;
 export const PUBLIC_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: "GET", path: "/health" },
   { method: "GET", path: "/graphql/schema" },
+  // Chat platform callbacks and interactions authenticate with the platform's
+  // own OAuth state / request signature, not a StreamPay API key.
+  { method: "GET", path: "/api/integrations/slack/oauth/callback" },
+  { method: "GET", path: "/api/integrations/discord/oauth/callback" },
+  { method: "POST", path: "/api/integrations/slack/interactions" },
+  { method: "POST", path: "/api/integrations/discord/interactions" },
 ];
 
 /**
@@ -90,6 +96,15 @@ export function requiredScope(method: string, rawPath: string): ApiKeyScope | nu
   if (path === "/api/analytics/rebuild" || path === "/api/analytics/refresh") return "analytics:admin";
   if (path.startsWith("/api/analytics/")) return "analytics:read";
   if (path.startsWith("/api/webhooks/")) return "webhooks:admin";
+  // Chat app install/uninstall and channel management are operator actions
+  // (their public callbacks/interactions are allow-listed above).
+  if (
+    path.startsWith("/api/integrations/slack/") ||
+    path.startsWith("/api/integrations/discord/") ||
+    path.startsWith("/api/integrations/chat/")
+  ) {
+    return "operator:admin";
+  }
   // Automation integrations (#813): polling + stream reads + non-custodial
   // draft links are read-surface; a streams:read key may use them, and no
   // unauthenticated caller may (previously fell through to operator:admin
@@ -146,6 +161,8 @@ const KNOWN_SEGMENTS: ReadonlySet<string> = new Set([
   "rotations", "test", "quota", "expire", "sla",
   "privacy", "retention", "run", "report", "policy", "asset-impact",
   "integrations", "poll", "draft-stream", "payslips",
+  "slack", "discord", "chat", "install", "oauth", "callback", "interactions",
+  "uninstall", "workspaces", "routes",
 ]);
 
 /**
