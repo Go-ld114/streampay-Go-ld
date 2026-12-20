@@ -239,6 +239,86 @@ func decodeResult[T any](v ScVal, elem func(ScVal) (T, error)) (Result[T], error
 	return Result[T]{Ok: val}, nil
 }
 
+// Tuple2..Tuple4 represent non-void tuple results from contract functions.
+type Tuple2[A, B any] struct {
+	First  A
+	Second B
+}
+
+type Tuple3[A, B, C any] struct {
+	First  A
+	Second B
+	Third  C
+}
+
+type Tuple4[A, B, C, D any] struct {
+	First  A
+	Second B
+	Third  C
+	Fourth D
+}
+
+func tupleItems(v ScVal, arity int) ([]ScVal, error) {
+	if v.Kind != "vec" || len(v.Vec) != arity {
+		return nil, fmt.Errorf("streampay: expected tuple of %d, got %s (%d items)", arity, v.Kind, len(v.Vec))
+	}
+	return v.Vec, nil
+}
+
+func decodeTuple2[A, B any](v ScVal, decodeA func(ScVal) (A, error), decodeB func(ScVal) (B, error)) (Tuple2[A, B], error) {
+	var out Tuple2[A, B]
+	items, err := tupleItems(v, 2)
+	if err != nil {
+		return out, err
+	}
+	if out.First, err = decodeA(items[0]); err != nil {
+		return Tuple2[A, B]{}, fmt.Errorf("tuple[0]: %w", err)
+	}
+	if out.Second, err = decodeB(items[1]); err != nil {
+		return Tuple2[A, B]{}, fmt.Errorf("tuple[1]: %w", err)
+	}
+	return out, nil
+}
+
+func decodeTuple3[A, B, C any](v ScVal, decodeA func(ScVal) (A, error), decodeB func(ScVal) (B, error), decodeC func(ScVal) (C, error)) (Tuple3[A, B, C], error) {
+	var out Tuple3[A, B, C]
+	items, err := tupleItems(v, 3)
+	if err != nil {
+		return out, err
+	}
+	if out.First, err = decodeA(items[0]); err != nil {
+		return Tuple3[A, B, C]{}, fmt.Errorf("tuple[0]: %w", err)
+	}
+	if out.Second, err = decodeB(items[1]); err != nil {
+		return Tuple3[A, B, C]{}, fmt.Errorf("tuple[1]: %w", err)
+	}
+	if out.Third, err = decodeC(items[2]); err != nil {
+		return Tuple3[A, B, C]{}, fmt.Errorf("tuple[2]: %w", err)
+	}
+	return out, nil
+}
+
+func decodeTuple4[A, B, C, D any](v ScVal, decodeA func(ScVal) (A, error), decodeB func(ScVal) (B, error), decodeC func(ScVal) (C, error), decodeD func(ScVal) (D, error)) (Tuple4[A, B, C, D], error) {
+	var out Tuple4[A, B, C, D]
+	items, err := tupleItems(v, 4)
+	if err != nil {
+		return out, err
+	}
+	if out.First, err = decodeA(items[0]); err != nil {
+		return Tuple4[A, B, C, D]{}, fmt.Errorf("tuple[0]: %w", err)
+	}
+	if out.Second, err = decodeB(items[1]); err != nil {
+		return Tuple4[A, B, C, D]{}, fmt.Errorf("tuple[1]: %w", err)
+	}
+	if out.Third, err = decodeC(items[2]); err != nil {
+		return Tuple4[A, B, C, D]{}, fmt.Errorf("tuple[2]: %w", err)
+	}
+	if out.Fourth, err = decodeD(items[3]); err != nil {
+		return Tuple4[A, B, C, D]{}, fmt.Errorf("tuple[3]: %w", err)
+	}
+	return out, nil
+}
+
 func structFields(v ScVal, context string) (map[string]ScVal, error) {
 	if v.Kind != "map" {
 		return nil, fmt.Errorf("streampay: %s: expected struct map, got %s", context, v.Kind)
@@ -316,4 +396,52 @@ func encodeOption[T any](v *T, enc func(T) (ScVal, error)) (ScVal, error) {
 		return voidScVal(), nil
 	}
 	return enc(*v)
+}
+
+func encodeTuple2[A, B any](a A, b B, encA func(A) (ScVal, error), encB func(B) (ScVal, error)) (ScVal, error) {
+	va, err := encA(a)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[0]: %w", err)
+	}
+	vb, err := encB(b)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[1]: %w", err)
+	}
+	return vecScVal([]ScVal{va, vb}), nil
+}
+
+func encodeTuple3[A, B, C any](a A, b B, c C, encA func(A) (ScVal, error), encB func(B) (ScVal, error), encC func(C) (ScVal, error)) (ScVal, error) {
+	va, err := encA(a)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[0]: %w", err)
+	}
+	vb, err := encB(b)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[1]: %w", err)
+	}
+	vc, err := encC(c)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[2]: %w", err)
+	}
+	return vecScVal([]ScVal{va, vb, vc}), nil
+}
+
+func encodeTuple4[A, B, C, D any](a A, b B, c C, d D, encA func(A) (ScVal, error), encB func(B) (ScVal, error), encC func(C) (ScVal, error), encD func(D) (ScVal, error)) (ScVal, error) {
+	va, err := encA(a)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[0]: %w", err)
+	}
+	vb, err := encB(b)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[1]: %w", err)
+	}
+	vc, err := encC(c)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[2]: %w", err)
+	}
+	vd, err := encD(d)
+	if err != nil {
+		return ScVal{}, fmt.Errorf("tuple[3]: %w", err)
+	}
+	return vecScVal([]ScVal{va, vb, vc, vd}), nil
 }

@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Neziatech/streampay/sdks/go/streampay"
+	"github.com/Neziahtech/streampay/sdks/go/streampay"
 )
 
 // testnetTransport is a placeholder. Plug a Soroban RPC client in here; the

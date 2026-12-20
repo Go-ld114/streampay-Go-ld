@@ -77,6 +77,13 @@ ENCODE_PRIMITIVES = {
 
 INITIALISMS = {"id": "ID", "ids": "IDs", "nft": "NFT", "nfts": "NFTs", "xdr": "XDR"}
 
+GO_TUPLE_ARITY = (2, 3, 4)
+GO_TUPLE_FIELDS = {
+    2: ("First", "Second"),
+    3: ("First", "Second", "Third"),
+    4: ("First", "Second", "Third", "Fourth"),
+}
+
 SPEC: ir.SpecIR | None = None
 FINGERPRINT = ""
 ERRORS: list[tuple[int, str]] = []
@@ -145,7 +152,16 @@ def go_type(t: ir.TypeRef) -> str:
     if t.kind == "result":
         assert t.ok is not None
         return f"Result[{go_type(t.ok)}]"
+    if t.kind == "tuple":
+        return go_tuple_type(t)
     raise ValueError(f"unsupported IR type {t!r}")
+
+
+def go_tuple_type(t: ir.TypeRef) -> str:
+    arity = len(t.items)
+    if arity not in GO_TUPLE_ARITY:
+        raise ValueError(f"unsupported tuple arity {arity} ({t.label!r})")
+    return f"Tuple{arity}[" + ", ".join(go_type(item) for item in t.items) + "]"
 
 
 def decode_expr(t: ir.TypeRef, expr: str) -> str:
@@ -176,6 +192,15 @@ def decode_expr(t: ir.TypeRef, expr: str) -> str:
             f"decodeResult({expr}, func(item ScVal) ({item_type}, error) "
             f"{{ return {decode_expr(t.ok, 'item')} }})"
         )
+    if t.kind == "tuple":
+        arity = len(t.items)
+        if arity not in GO_TUPLE_ARITY:
+            raise ValueError(f"unsupported tuple arity {arity} ({t.label!r})")
+        decoders = ", ".join(
+            f"func(item ScVal) ({go_type(item)}, error) {{ return {decode_expr(item, 'item')} }}"
+            for item in t.items
+        )
+        return f"decodeTuple{arity}({expr}, {decoders})"
     raise ValueError(f"unsupported IR type {t!r}")
 
 
@@ -200,6 +225,17 @@ def encode_expr(t: ir.TypeRef, expr: str) -> str:
             f"encodeOption({expr}, func(item {item_type}) (ScVal, error) "
             f"{{ return {encode_expr(t.item, 'item')} }})"
         )
+    if t.kind == "tuple":
+        arity = len(t.items)
+        if arity not in GO_TUPLE_ARITY:
+            raise ValueError(f"unsupported tuple arity {arity} ({t.label!r})")
+        fields = ", ".join(f"{expr}.{GO_TUPLE_FIELDS[arity][i]}" for i in range(arity))
+        encoders = ", ".join(
+            f"func(item {go_type(item)}) (ScVal, error) "
+            f"{{ return {encode_expr(item, 'item')} }}"
+            for item in t.items
+        )
+        return f"encodeTuple{arity}({fields}, {encoders})"
     raise ValueError(f"cannot encode argument of type {t.label!r}")
 
 
@@ -242,6 +278,8 @@ def uses_big_int() -> bool:
             return check(t.item)
         if t.kind == "result" and t.ok is not None:
             return check(t.ok)
+        if t.kind == "tuple":
+            return any(check(item) for item in t.items)
         return False
 
     structs, enums, unions = reachable_types()

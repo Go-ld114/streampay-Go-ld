@@ -1178,6 +1178,7 @@ export const de: Record<MessageKey, string> = {
   "payrollPlanning.introAfter": "plus geplante Roster-Ergänzungen, und beanspruchen nur eine Finanzierungsreichweite, wenn ein echtes Guthaben gelesen wurde. Portfolio-Beine brauchen verifiziertes Preflight pro Asset vor dem Signieren.",
   "payrollPlanning.rosterFormat": "Roster-Format",
   "payrollPlanning.exportRoster": "Gespeichertes Roster als JSON exportieren",
+  "payrollPlanning.exportRosterCsv": "Gespeichertes Roster als CSV exportieren",
   "payrollPlanning.deleteRoster": "Gespeichertes Roster löschen",
   "payrollPlanning.employeeRoster": "Mitarbeiter-Roster",
   "payrollPlanning.diff": "Diff:",

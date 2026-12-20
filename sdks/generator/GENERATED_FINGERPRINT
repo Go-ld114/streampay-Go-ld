@@ -4,7 +4,7 @@
   "artifacts": [
     {
       "path": "sdks/go/streampay/generated.go",
-      "sha256": "63f17c4f1a7dc8f4a3ccb23eb35e0c1f25f4ec8ec327c87f585438ab8119a69c"
+      "sha256": "303b527632b3e7feffca3cb768adcf59199420f01f0df563267045d07f638d93"
     },
     {
       "path": "sdks/python/src/streampay/_generated.py",
@@ -27,5 +27,5 @@
       "sha256": "00c802f4b27b33e5f73c91516af764afb20d38955bc001525cdea48e8861649f"
     }
   ],
-  "sha256": "1f4b1f54c2483d153685faf9890724454cc66253fe64d0e71bd6eae0830a3f34"
+  "sha256": "7bc6fe6f52d223317e5f19758de76922fecaa1a50216a6bef3dcf362d522fbad"
 }

@@ -1184,6 +1184,7 @@ export const en = {
   "payrollPlanning.introAfter": "plus planned roster additions, and only claim a funding runway when a real balance was read. Portfolio legs need verified per-asset preflight before signing.",
   "payrollPlanning.rosterFormat": "Roster format",
   "payrollPlanning.exportRoster": "Export saved roster JSON",
+  "payrollPlanning.exportRosterCsv": "Export saved roster CSV",
   "payrollPlanning.deleteRoster": "Delete stored roster",
   "payrollPlanning.employeeRoster": "Employee roster",
   "payrollPlanning.diff": "Diff:",

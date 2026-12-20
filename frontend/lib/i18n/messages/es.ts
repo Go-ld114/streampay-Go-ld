@@ -1189,6 +1189,7 @@ export const es: Record<MessageKey, string> = {
   "payrollPlanning.introAfter": "más incorporaciones planificadas a la lista, y solo afirman una autonomía de financiación cuando se leyó un saldo real. Las patas del portafolio necesitan preflight verificado por activo antes de firmar.",
   "payrollPlanning.rosterFormat": "Formato de lista",
   "payrollPlanning.exportRoster": "Exportar lista guardada en JSON",
+  "payrollPlanning.exportRosterCsv": "Exportar lista guardada en CSV",
   "payrollPlanning.deleteRoster": "Eliminar lista guardada",
   "payrollPlanning.employeeRoster": "Lista de empleados",
   "payrollPlanning.diff": "Diferencia:",

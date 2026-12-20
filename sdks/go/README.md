@@ -7,7 +7,7 @@ file comes from `sdks/spec/streampay.spec.json` via
 
 ```bash
 # In a consumer module (path only until a release process publishes it):
-go get github.com/Neziatech/streampay/sdks/go@<tag-or-commit>
+go get github.com/Neziahtech/streampay/sdks/go@<tag-or-commit>
 ```
 
 The SDK has **no third-party runtime dependency**. Transport, XDR and error
@@ -23,7 +23,7 @@ import (
     "fmt"
     "math/big"
 
-    "github.com/Neziatech/streampay/sdks/go/streampay"
+    "github.com/Neziahtech/streampay/sdks/go/streampay"
 )
 
 func main() {
@@ -112,4 +112,4 @@ regenerating `sdks/go/streampay/generated.go` (or any other SDK output).
 Not published to pkg.go.dev yet. When the maintainers decide to release, tag a
 module version (`sdks/go/v0.x.y`) and run `go list -m` / `go mod tidy` from a
 clean checkout; the module path is already
-`github.com/Neziatech/streampay/sdks/go`.
+`github.com/Neziahtech/streampay/sdks/go`.
