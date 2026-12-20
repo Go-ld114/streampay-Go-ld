@@ -1016,7 +1016,7 @@ test("analytics HTTP surface serializes amounts and enforces freshness", async (
   assert.equal((await request("/api/analytics/refresh", { method: "POST" })).status, 200);
   const views = await request("/api/analytics/views");
   assert.equal(views.status, 200);
-  assert.equal((views.json["views"] as unknown[]).length, 4);
+  assert.equal((views.json["views"] as unknown[]).length, VIEW_NAMES.length);
 
   const assets = await request(`/api/analytics/assets?token=${token}`);
   assert.equal(assets.status, 200);

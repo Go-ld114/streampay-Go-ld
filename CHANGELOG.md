@@ -611,6 +611,17 @@ interface: they are only ever appended to, never renumbered or reused.
   commands (CONTRIBUTING and the PR template name them).
 
 ### Fixed
+- The `EventName` enum in `indexer/src/grpc/events.proto` listed 62 of the
+  registry's 77 event keys, so the proto/registry freshness gate failed. The
+  enum now lists every key in registry order; the key travels on the wire as a
+  string, so no client sees a renumbered value.
+- Stale indexer test expectations that failed on `main`: the analytics HTTP
+  test now counts `VIEW_NAMES` instead of a hard-coded 4; the ingest sequencer
+  interior-backfill test states the real residual sizes (3 + 3); the
+  privacy-redaction matrix seeds `stream_refund_target_changed`, parses the
+  GraphQL `payload` string and pins `withdrawn = 500` after a cancel; the RPC
+  ejection test starts the manager and triggers the health check so the second
+  failure lands.
 - Error-catalog pages linked their "Regression / Coverage Probe" to test function
   names that do not exist (`error_surface_test.rs::stream_not_found` and ~50
   others), so auditors followed dead links and the docs lint warned on every CI
