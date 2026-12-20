@@ -62,3 +62,49 @@ Platform responses are mapped to delivery status and surfaced in
 | `404` / `410` / `403` / `channel_deleted` / `bot_removed` | route disabled with reason |
 | `401` / `token_revoked` | workspace revoked, stored token cleared, routes disabled |
 | transport error / other 5xx | status `failed`, retry suggested in 30 s |
+
+## HTTP routes and clients
+
+The indexer registers the real HTTP surface from `registerChatRoutes` in
+`indexer/src/integrations/chat/api.ts` (`createApp`, wired in `run()`):
+
+- `GET /api/integrations/<platform>/install` — builds the OAuth install URL
+  with an HMAC-signed, 10-minute state carrying the requested
+  `linked_addresses` and `network`.
+- `GET /api/integrations/<platform>/oauth/callback` — verifies the state,
+  exchanges the code through the real Slack/Discord client, stores the
+  workspace token encrypted, and returns workspace metadata with no token.
+- `POST /api/integrations/<platform>/uninstall` — revokes the workspace and
+  disables its routes.
+- `POST /api/integrations/slack/interactions` — form-encoded Slack slash
+  commands verified with the `v0` signature over the raw request body.
+- `POST /api/integrations/discord/interactions` — Ed25519-verified Discord
+  interactions (PING and application commands) over the raw JSON body.
+- `GET/PATCH /api/integrations/chat/workspaces`, `GET/POST
+  /api/integrations/chat/routes`, `POST
+  /api/integrations/chat/routes/:id/status`, and `GET
+  /api/integrations/chat/deliveries` — manage linked addresses, channel
+  routing filters and inspect delivery outcomes. No response includes a
+  workspace access token.
+
+Outbound clients live in `indexer/src/integrations/chat/clients.ts`
+(`createSlackClient`, `createDiscordClient`) and call `chat.postMessage` /
+`auth.revoke` / `oauth.v2.access` on Slack and channel messages /
+`oauth2/token` on Discord. Live alerts are delivered from the indexer's
+stream-event listener (`createChatAlertListener`); the event id is the
+dedupe key. Slack/Discord callbacks and interactions are public routes in the
+API-key middleware because the platform signature or OAuth state is their
+authentication; install, uninstall and chat management routes require
+`operator:admin` when enforcement is on.
+
+### Environment
+
+- `SLACK_SIGNING_SECRET`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`,
+  optional `SLACK_OAUTH_REDIRECT_URI`
+- `DISCORD_PUBLIC_KEY`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`,
+  optional `DISCORD_OAUTH_REDIRECT_URI`
+- `CHAT_OAUTH_STATE_SECRET` (HMAC key for install state),
+  `CHAT_OAUTH_BASE_URL` (public base URL; defaults to `APP_BASE_URL` or
+  `http://localhost:<PORT>`)
+- `WEBHOOK_SECRET_ENCRYPTION_KEY` (encrypts chat workspace tokens at rest;
+  unset, `run()` uses an ephemeral process key and warns)

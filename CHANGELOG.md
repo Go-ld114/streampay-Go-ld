@@ -17,7 +17,12 @@ interface: they are only ever appended to, never renumbered or reused.
   (`v0` HMAC + timestamp window) and Discord (Ed25519) interaction handlers
   with replay rejection, read-only scoped slash commands, sliding-window rate
   limits, platform failure handling (429 backoff, deleted channel disable,
-  token revocation), manifests and docs in `docs/INTEGRATIONS_CHAT.md`.
+  token revocation), manifests and docs in `docs/INTEGRATIONS_CHAT.md`. Wired
+  into the indexer: real Slack/Discord HTTP clients (`chat/clients.ts`), OAuth
+  install/callback, uninstall, signed interaction and channel-route management
+  routes (`chat/api.ts`), and live stream-event alert delivery from `run()`;
+  platform callbacks are allow-listed from API-key enforcement while workspace
+  tokens stay server-side.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain
   propose / approve / revoke / execute flow with per-function thresholds (e.g.
@@ -602,6 +607,20 @@ interface: they are only ever appended to, never renumbered or reused.
   commands (CONTRIBUTING and the PR template name them).
 
 ### Fixed
+- The `EventName` enum in `indexer/src/grpc/events.proto` listed 62 of the
+  registry's 77 event keys, so the proto/registry freshness gate failed. The 15
+  missing keys are appended as 63..77, so the original 1..62 keep their
+  numbers. The gate now checks set equality plus unique, dense numbering and
+  pins the appended numbers instead of demanding alphabetical order. The key
+  travels on the wire as a string, so no client sees a renumbered value.
+- Stale indexer test expectations that failed on `main`: the analytics HTTP
+  test now counts `VIEW_NAMES` instead of a hard-coded 4; the ingest sequencer
+  interior-backfill test states the real residual sizes (3 + 3); the
+  privacy-redaction matrix seeds `stream_refund_target_changed`, parses the
+  GraphQL `payload` string and pins `withdrawn = 500` after a cancel; the RPC
+  ejection test starts the manager and triggers the health check so the second
+  failure lands. A store test pins that a withdrawal plus a cancel totals 500,
+  never a double count.
 - Error-catalog pages linked their "Regression / Coverage Probe" to test function
   names that do not exist (`error_surface_test.rs::stream_not_found` and ~50
   others), so auditors followed dead links and the docs lint warned on every CI

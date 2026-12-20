@@ -1,4 +1,5 @@
 import express from "express";
+import { randomBytes } from "node:crypto";
 import { Keypair, Networks, nativeToScVal } from "@stellar/stellar-sdk";
 import { decodeEvent } from "./decoder.js";
 import { generateStreamProof } from "./proof.js";
@@ -23,6 +24,15 @@ import {
   encodePollCursor,
   rawEventNamesForTypes,
 } from "./integrations/automation.js";
+import {
+  registerChatRoutes,
+  type ChatApiConfig,
+} from "./integrations/chat/api.js";
+import { createDiscordClient, createSlackClient } from "./integrations/chat/clients.js";
+import { createChatAlertListener } from "./integrations/chat/events.js";
+import { createStreamLookup } from "./integrations/chat/lookup.js";
+import { SqliteChatStore } from "./integrations/chat/store.js";
+import type { ChatPlatform, ChatPlatformClient } from "./integrations/chat/types.js";
 import { sanitizeAttributes, sanitizeError } from "./privacy.js";
 import {
   RetentionConfigError,
@@ -351,7 +361,8 @@ export function createApp(
   analyticsApi?: AnalyticsApiConfig,
   apiKeysApi?: ApiKeysApiConfig,
   auditExport?: AuditExportConfig,
-  payslipApi?: PayslipApiConfig
+  payslipApi?: PayslipApiConfig,
+  chatApi?: ChatApiConfig
 ): express.Express {
   // Before the upstream transports were added, slots 8–10 held the webhook,
   // anomaly and analytics configs. Recognise those shapes while retaining the
@@ -367,7 +378,15 @@ export function createApp(
 
   const app = express();
   app.set("trust proxy", analyticsApi?.trustProxyHops ?? 0);
-  app.use(express.json());
+  // Keep the exact request bytes for platform signature verification
+  // (Discord signs timestamp + raw body); parsed JSON is unchanged.
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString("utf8");
+      },
+    }),
+  );
 
   // Scoped API keys (#811): when configured, every non-allow-listed route
   // requires a key carrying the route's scope, inside its per-key rate
@@ -1544,6 +1563,9 @@ export function createApp(
     }
   });
 
+  // ── Slack and Discord payroll alert apps (#812) ───────────────────────────
+  if (chatApi) registerChatRoutes(app, chatApi);
+
   // ── Anomaly detection API (issue #582) ─────────────────────────────────────
   // Rules are configuration, detections are evidence, and a detection is only
   // as good as the ledger range it cites: every read here is tenant-scoped and
@@ -2228,6 +2250,62 @@ export async function run(): Promise<void> {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
 
+  // ── Slack and Discord payroll alert apps (#812) ────────────────────────────
+  // Workspace tokens are encrypted at rest with the same cipher as webhook
+  // secrets; without a configured key an ephemeral key keeps them encrypted
+  // in memory but installations must be re-linked after a restart.
+  const chatCipher = webhookCipher ?? new SecretCipher(randomBytes(32));
+  if (webhookCipher === null) {
+    console.warn(
+      "[indexer] WEBHOOK_SECRET_ENCRYPTION_KEY is unset: chat workspace tokens use an ephemeral key and will not survive restart"
+    );
+  }
+  const chatStore = new SqliteChatStore(store.db, { cipher: chatCipher });
+  const chatClients: Partial<Record<ChatPlatform, ChatPlatformClient>> = {
+    slack: createSlackClient({
+      clientId: process.env.SLACK_CLIENT_ID,
+      clientSecret: process.env.SLACK_CLIENT_SECRET,
+    }),
+    discord: createDiscordClient({
+      clientId: process.env.DISCORD_CLIENT_ID,
+      clientSecret: process.env.DISCORD_CLIENT_SECRET,
+    }),
+  };
+  let chatStateSecret = process.env.CHAT_OAUTH_STATE_SECRET;
+  if (!chatStateSecret) {
+    chatStateSecret = randomBytes(32).toString("hex");
+    console.warn("[indexer] CHAT_OAUTH_STATE_SECRET is unset: OAuth install state is signed with an ephemeral key");
+  }
+  const chatApi: ChatApiConfig = {
+    store: chatStore,
+    lookup: createStreamLookup(store),
+    stateSecret: chatStateSecret,
+    appBaseUrl: process.env.CHAT_OAUTH_BASE_URL ?? process.env.APP_BASE_URL ?? `http://localhost:${port}`,
+    slack: {
+      signingSecret: process.env.SLACK_SIGNING_SECRET,
+      clientId: process.env.SLACK_CLIENT_ID,
+      clientSecret: process.env.SLACK_CLIENT_SECRET,
+      redirectUri: process.env.SLACK_OAUTH_REDIRECT_URI,
+      client: chatClients.slack,
+    },
+    discord: {
+      publicKeyHex: process.env.DISCORD_PUBLIC_KEY,
+      clientId: process.env.DISCORD_CLIENT_ID,
+      clientSecret: process.env.DISCORD_CLIENT_SECRET,
+      redirectUri: process.env.DISCORD_OAUTH_REDIRECT_URI,
+      client: chatClients.discord,
+    },
+  };
+  store.on(
+    "event",
+    createChatAlertListener({
+      store: chatStore,
+      clients: chatClients,
+      streamStore: store,
+      onError: (error) => console.error("[indexer] chat alert delivery failed:", sanitizeError(error)),
+    }),
+  );
+
   const app = createApp(
     store,
     dispatcher,
@@ -2275,7 +2353,8 @@ export async function run(): Promise<void> {
         }
       : undefined,
     auditExport,
-    { networkPassphrase }
+    { networkPassphrase },
+    chatApi
   );
   if (process.env.INDEXER_API_KEYS_ENABLED === "1" && !process.env.INDEXER_API_ADMIN_TOKEN?.trim()) {
     console.warn(
