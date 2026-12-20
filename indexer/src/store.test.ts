@@ -40,6 +40,37 @@ test("event upserts are idempotent and project stream lifecycle", () => {
   store.close();
 });
 
+test("withdrawn after a withdrawal plus a cancel is the contract total, never a double count", () => {
+  // The contract: `withdraw` publishes `withdrawn_total` (an absolute value),
+  // and `cancel_stream` adds its `recipient_amount` to `stream.withdrawn` where
+  // `recipient_amount = streamed - withdrawn` (contracts/streaming-payments
+  // src/lib.rs cancel_stream + src/stream.rs cancel_amounts_at_segments). It
+  // publishes only `StreamCancelled`; no `Withdrawn` event carries the cancel
+  // payout. The projection must mirror that exactly.
+  const store = new StreamStore(":memory:");
+  const base: DecodedEvent = { id: "w-1", pagingToken: "1", ledger: 10, ledgerClosedAt: "2026-01-01T00:00:00Z", contractId: "C", name: "stream_created", streamId: "9", data: { sender: "Gsender", recipient: "Grecipient", token: "Ctoken", deposit: 1000n, start_time: 0n, end_time: 100n, cancelable: true } };
+  store.ingestPage([base], "1", 10);
+
+  // Half the stream accrued and was withdrawn: the total is 250, not a delta.
+  const withdraw: DecodedEvent = { ...base, id: "w-2", pagingToken: "2", ledger: 20, name: "withdrawn", data: { recipient: "Grecipient", amount: 250n, withdrawn_total: 250n } };
+  store.ingest(withdraw);
+  assert.equal(store.getStream("9")?.withdrawn, "250");
+
+  // Cancel pays the remaining 250 (streamed 500 - withdrawn 250) and raises the
+  // total to 500. Adding it twice, or treating a Withdrawn total as a delta,
+  // would land on 750.
+  const cancel: DecodedEvent = { ...base, id: "w-3", pagingToken: "3", ledger: 30, name: "stream_cancelled", data: { cancelled_by: "Gsender", recipient_amount: 250n, sender_amount: 500n } };
+  store.ingest(cancel);
+  assert.equal(store.getStream("9")?.withdrawn, "500");
+  assert.equal(store.getStream("9")?.status, "cancelled");
+
+  // Replaying the same events changes nothing.
+  store.ingest(withdraw);
+  store.ingest(cancel);
+  assert.equal(store.getStream("9")?.withdrawn, "500");
+  store.close();
+});
+
 test("a stream-less event is journalled with a null stream and touches no projection", () => {
   const store = new StreamStore(":memory:");
   store.webhooks.createEndpoint({

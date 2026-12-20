@@ -612,9 +612,11 @@ interface: they are only ever appended to, never renumbered or reused.
 
 ### Fixed
 - The `EventName` enum in `indexer/src/grpc/events.proto` listed 62 of the
-  registry's 77 event keys, so the proto/registry freshness gate failed. The
-  enum now lists every key in registry order; the key travels on the wire as a
-  string, so no client sees a renumbered value.
+  registry's 77 event keys, so the proto/registry freshness gate failed. The 15
+  missing keys are appended as 63..77, so the original 1..62 keep their
+  numbers. The gate now checks set equality plus unique, dense numbering and
+  pins the appended numbers instead of demanding alphabetical order. The key
+  travels on the wire as a string, so no client sees a renumbered value.
 - Stale indexer test expectations that failed on `main`: the analytics HTTP
   test now counts `VIEW_NAMES` instead of a hard-coded 4; the ingest sequencer
   interior-backfill test states the real residual sizes (3 + 3); the
