@@ -51,11 +51,25 @@ export function PayrollRunDetail({ run, onRetryFailed, onExport }: PayrollRunDet
   return (
     <section aria-label={run.name}>
       <header>
-        <h2>{run.name}</h2>
-        <p>{`${run.periodStart} – ${run.periodEnd} · ${run.state}`}</p>
-        <p>{`${summary.succeeded}/${summary.total} · failed ${summary.failed} · pending ${summary.pending + summary.submitting}`}</p>
+        <h3>{run.name}</h3>
+        <p>
+          {t("payrollRuns.periodLine", {
+            start: run.periodStart,
+            end: run.periodEnd,
+            state: run.state,
+          })}
+        </p>
+        <p>
+          {t("payrollRuns.summary", {
+            succeeded: summary.succeeded,
+            total: summary.total,
+            failed: summary.failed,
+            pending: summary.pending + summary.submitting,
+          })}
+        </p>
       </header>
 
+      <h4>{t("payrollRuns.totals")}</h4>
       <ul>
         {totals.map((total) => (
           <li key={total.asset}>
@@ -65,12 +79,16 @@ export function PayrollRunDetail({ run, onRetryFailed, onExport }: PayrollRunDet
       </ul>
 
       <table>
+        <caption>{t("payrollRuns.linesTitle")}</caption>
         <thead>
           <tr>
-            <th>{run.periodStart}</th>
-            <th>{run.periodEnd}</th>
-            <th>{run.creator}</th>
-            <th>{run.name}</th>
+            <th>{t("payrollRuns.line")}</th>
+            <th>{t("payrollRuns.recipient")}</th>
+            <th>{t("payrollRuns.asset")}</th>
+            <th>{t("payrollRuns.amount")}</th>
+            <th>{t("payrollRuns.status")}</th>
+            <th>{t("payrollRuns.streamId")}</th>
+            <th>{t("payrollRuns.error")}</th>
           </tr>
         </thead>
         <tbody>
@@ -100,7 +118,7 @@ export function PayrollRunDetail({ run, onRetryFailed, onExport }: PayrollRunDet
         </button>
         {run.state === "partially_failed" && summary.failed > 0 && onRetryFailed ? (
           <button type="button" onClick={onRetryFailed}>
-            {t("listings.retry")}
+            {t("payrollRuns.retryFailed")}
           </button>
         ) : null}
       </div>

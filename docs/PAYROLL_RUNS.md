@@ -2,8 +2,12 @@
 
 A payroll run is a reviewed, executable, resumable unit of work. The
 implementation is off-chain only (`frontend/lib/payroll/run.ts`,
-`run-store.ts`, `components/PayrollRunDetail.tsx`); execution composes the
-existing stream creation entry points and does not change any contract.
+`run-store.ts`, `chain-adapter.ts`, `components/PayrollRunDetail.tsx`,
+`components/PayrollRunsPanel.tsx`); execution composes the existing stream
+creation entry point (`createStreamForDuration`, the same `create_stream`
+contract call used by the single stream form) and does not change any
+contract. The runs panel is mounted on the real app home page for a connected
+wallet.
 
 ## Lifecycle
 
@@ -55,10 +59,17 @@ cross-asset summed and never converted to a JS `number`.
   run id and the line identity (id + recipient + asset + rate + duration +
   amount + department + label).
 - **No double pay.** Before submitting any line the executor calls
-  `adapter.lookupByIdempotencyKey`. A line that succeeded on-chain but whose
-  response was lost is adopted (stream id / tx hash recorded) instead of
-  recreated. Lines are marked `submitting` before the call and persisted
-  after, so a hard crash resumes from the exact point.
+  `adapter.lookupByIdempotencyKey`. The real adapter (`chain-adapter.ts`) keeps
+  a local idempotency journal keyed by that key: a `pending` entry is written
+  before the chain call and committed with `streamId`/`txHash` after success.
+  A line that succeeded on-chain but whose response was lost is reconciled by
+  scanning the sender's on-chain streams for an unclaimed stream matching
+  recipient, token, deposit and duration, created at/after the pending entry;
+  that stream is adopted instead of recreated. Duplicate identical lines use
+  distinct keys and never adopt each other's streams. Web Locks serialise
+  same-key submissions across tabs when available. Lines are marked
+  `submitting` before the call and persisted after, so a hard crash resumes
+  from the exact point.
 - **Resume.** Succeeded lines are skipped. Pending and stale `submitting` lines
   are reconciled then submitted. Failed lines are retried only by the explicit
   retry-failed action (`retryFailedLines` / `retryFailed: true`), which resets
@@ -69,9 +80,15 @@ cross-asset summed and never converted to a JS `number`.
   the run becomes `partially_failed` with `haltReason`, and a later resume
   continues cleanly.
 - **Two operators.** Persistence writes are compare-and-set on `revision`.
-  `claimPayrollExecution` refuses a live lease held by another token, and
-  `saveIfRevision` refuses a stale snapshot. Two operators opening the same
-  run cannot both execute it; the loser gets a `conflict` result.
+  `claimPayrollExecution` refuses EVERY claim while a live lease exists,
+  including a resume presenting the same token; there is no no-op "already
+  mine" success path. Every successful claim bumps `revision` (a fencing
+  epoch). While executing, the executor renews the lease (`executionStartedAt`
+  heartbeat) on every persisted line outcome, so an active long run cannot be
+  taken over. After a crash the lease expires and a resume/takeover is allowed;
+  the takeover bumps `revision`, so the old executor's next compare-and-set
+  write fails before it can submit another line. The loser gets a `conflict`
+  result and never signs again.
 
 ## Persistence choice and privacy
 
@@ -92,6 +109,11 @@ key `streampay:<network>:payrollRuns:v1`).
 
 ## UI
 
-`PayrollRunDetail` renders per-line status (`succeeded`, `failed`, `pending`,
-`submitting`), per-asset totals, the retry-failed-only action (shown only in
-`partially_failed` with failed lines), and CSV/JSON export buttons.
+`PayrollRunsPanel` (mounted on the home page for a connected wallet) creates a
+draft from payroll CSV, validates, approves, executes/resumes through the
+real chain adapter, retries failed lines only, and shows progress. It never
+signs implicitly: only an explicit Execute/Resume/Retry click triggers wallet
+signing. `PayrollRunDetail` renders per-line status (`succeeded`, `failed`,
+`pending`, `submitting`), per-asset totals, the retry-failed-only action
+(shown only in `partially_failed` with failed lines), and CSV/JSON export
+buttons.

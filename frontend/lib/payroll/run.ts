@@ -749,17 +749,25 @@ function randomToken(now: number): string {
 
 /**
  * Claims execution of a run. Only an approved run (or a partially failed run
- * being resumed/retried) can be claimed. A run already executing under a live
- * lease cannot be claimed by another operator: the second operator gets a
- * `conflict`, so two tabs/operators never execute the same run twice. A stale
- * lease (crashed operator) can be taken over after `leaseTtlMs`.
+ * being resumed/retried, or a stale executing run) can be claimed.
+ *
+ * Lease rules:
+ *  - A live lease blocks ALL other claims, including a resume that presents
+ *    the same token. There is no no-op "already mine" success path: every
+ *    claim writes a new revision (a fencing epoch), so two concurrent claims
+ *    from the same snapshot cannot both proceed. The loser gets `conflict`.
+ *  - While executing, the executor renews the lease on every persisted line
+ *    outcome (heartbeat). An active run therefore never expires its lease.
+ *  - A stale lease (crashed operator, no heartbeat for `leaseTtlMs`) may be
+ *    taken over. The takeover bumps the revision, so the old executor's next
+ *    compare-and-set write fails and it cannot submit further lines.
  */
 export function claimPayrollExecution(
   run: PayrollRun,
   options: ClaimExecutionOptions,
 ): RunResult<ExecutionClaim> {
   const now = options.now;
-  const leaseTtlMs = options.leaseTtlMs ?? DEFAULT_EXECUTION_LEASE_MS;
+  const leaseTtlMs = Math.max(1, options.leaseTtlMs ?? DEFAULT_EXECUTION_LEASE_MS);
   if (options.expectedRevision !== undefined && run.revision !== options.expectedRevision) {
     return fail(
       "conflict",
@@ -767,19 +775,22 @@ export function claimPayrollExecution(
     );
   }
   if (run.state === "executing") {
-    const started = run.executionStartedAt ?? 0;
-    const liveLease = now - started < leaseTtlMs;
-    if (liveLease && options.token !== run.executionToken) {
-      return fail("conflict", `Run ${run.id} is already being executed by another operator.`);
+    const lastHeartbeat = run.executionStartedAt ?? 0;
+    const liveLease = now - lastHeartbeat < leaseTtlMs;
+    if (liveLease) {
+      return fail(
+        "conflict",
+        `Run ${run.id} is already being executed under a live lease. Resume after the lease expires.`,
+      );
     }
-    if (liveLease && options.token === run.executionToken) {
-      return { ok: true, value: { run, token: run.executionToken as string } };
-    }
-    // Stale lease: take over.
+    // Stale lease: take over with a fresh revision below.
   } else if (run.state !== "approved" && run.state !== "partially_failed") {
     return fail("invalid_state", `Run ${run.id} cannot execute from state ${run.state}.`);
   }
-  if (run.state === "approved" && !validationIsCurrent(run)) {
+  if (
+    (run.state === "approved" || run.state === "partially_failed") &&
+    !validationIsCurrent(run)
+  ) {
     return fail("validation_required", "Run approval is stale: content changed after validation.");
   }
   const token = options.token ?? randomToken(now);
@@ -847,6 +858,7 @@ export interface PayrollChainAdapter {
    */
   lookupByIdempotencyKey(
     key: string,
+    line?: PayrollRunLine,
   ): Promise<SubmittedLine | null> | SubmittedLine | null;
   /** Submits one line. Must itself be idempotent on `idempotencyKey`. */
   submitLine(input: {
@@ -984,23 +996,9 @@ export async function executePayrollRun(
     return result !== false;
   };
 
-  // Retry-failed-only preparation: persist the reset atomically before claim.
-  if (options.retryFailed) {
-    const reset = retryFailedLines(run, clock());
-    if (!reset.ok) {
-      return { run, claimed: false, error: reset.error, message: reset.message };
-    }
-    run = reset.value;
-    if (!(await save(run, run.revision - 1))) {
-      return {
-        run: options.run,
-        claimed: false,
-        error: "conflict",
-        message: `Run ${run.id} was changed by another operator before retry.`,
-      };
-    }
-  }
-
+  // Claim before any reset: a live lease held by another operator must block
+  // retry-failed preparation too, otherwise it would mutate the run underneath
+  // the active executor.
   const claim = claimPayrollExecution(run, {
     token: options.token,
     now: clock(),
@@ -1010,7 +1008,21 @@ export async function executePayrollRun(
   if (!claim.ok) {
     return { run, claimed: false, error: claim.error, message: claim.message };
   }
-  const claimedRun = claim.value.run;
+  let claimedRun = claim.value.run;
+  if (options.retryFailed) {
+    // Retry-failed-only: reset failed lines to pending in the SAME claim write
+    // so the reset and lease acquisition are one compare-and-set step.
+    const reset = retryFailedLines(claimedRun, clock());
+    if (!reset.ok) {
+      return { run, claimed: false, error: reset.error, message: reset.message };
+    }
+    claimedRun = {
+      ...reset.value,
+      executionToken: claim.value.token,
+      executionStartedAt: claimedRun.executionStartedAt,
+      revision: claimedRun.revision + 1,
+    };
+  }
   if (!(await save(claimedRun, run.revision))) {
     return {
       run: options.run,
@@ -1049,6 +1061,9 @@ export async function executePayrollRun(
     const next: PayrollRun = {
       ...run,
       outcomes: { ...run.outcomes, [lineId]: outcome },
+      // Heartbeat: renew the execution lease on every persisted outcome so an
+      // active operator keeps ownership while a crashed one expires.
+      executionStartedAt: now,
       revision: run.revision + 1,
       updatedAt: now,
     };
@@ -1129,7 +1144,7 @@ export async function executePayrollRun(
         if (existingOutcome.status === "succeeded") continue;
 
         // Reconcile before any submission (lost response / crash recovery).
-        const found = await options.adapter.lookupByIdempotencyKey(key);
+        const found = await options.adapter.lookupByIdempotencyKey(key, line);
         if (found) {
           await writeOutcome(
             line.id,

@@ -31,6 +31,7 @@ import { useLocale } from "@/lib/i18n/provider";
 import StreamForm from "@/components/StreamForm";
 import BatchStreamForm from "@/components/BatchStreamForm";
 import PayrollPlanningPanel from "@/components/PayrollPlanningPanel";
+import PayrollRunsPanel from "@/components/PayrollRunsPanel";
 import RecipientOnboardingChecklist from "@/components/RecipientOnboardingChecklist";
 import StreamList from "@/components/StreamList";
 import TaxLotExport from "@/components/TaxLotExport";
@@ -338,6 +339,8 @@ export default function Home() {
       />
 
       <PayrollPlanningPanel address={address} streams={streams} />
+
+      <PayrollRunsPanel address={address} signTransaction={signTransaction} />
 
       <section className="card">
         <h2>{t("home.fetchById")}</h2>

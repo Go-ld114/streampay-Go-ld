@@ -31,6 +31,7 @@ import {
 import { sanitizeAddress } from "./privacy.ts";
 import {
   buildCancelStreamOperation,
+  buildCreateStreamOperation,
   buildCreateStreamOperationForDays,
   buildWithdrawManyOperation,
   buildWithdrawOperation,
@@ -396,6 +397,75 @@ export async function createStream(
   );
   // create_stream returns the new stream id (u64).
   return send(sender, op, (v) => BigInt(scValToNative(v) as bigint), signer);
+}
+
+/**
+ * Creates one stream for an exact duration in seconds and returns both the
+ * stream id and transaction hash. Used by the payroll run chain adapter so
+ * each line has an on-chain stream id/outcome record. Unlike the batch helper,
+ * this also ensures the sender's token allowance before simulating.
+ */
+export async function createStreamForDuration(
+  sender: string,
+  recipient: string,
+  token: string,
+  deposit: string,
+  durationSeconds: bigint | number | string,
+  cancelable: boolean,
+  signer: TxSigner
+): Promise<{ streamId: string; txHash: string }> {
+  const resolvedToken = tokenContractId(token);
+  await ensureAllowance(sender, resolvedToken, deposit, signer);
+  const start = BigInt(Math.floor(Date.now() / 1000) + 1);
+  const end = start + BigInt(durationSeconds);
+  if (end > (1n << 64n) - 1n) {
+    throw new Error("A stream end time exceeds the u64 time limit.");
+  }
+  const op = buildCreateStreamOperation(
+    CONTRACT_ID,
+    sender,
+    recipient,
+    resolvedToken,
+    deposit,
+    start,
+    end,
+    cancelable
+  );
+  const { result, txHash } = await sendWithTx(
+    sender,
+    op,
+    (v) => BigInt(scValToNative(v) as bigint),
+    signer
+  );
+  return { streamId: result.toString(), txHash };
+}
+
+/** Reads a SEP-41 token balance of `account` in smallest units; null on failure. */
+export async function readTokenBalance(
+  token: string,
+  account: string
+): Promise<bigint | null> {
+  const resolvedToken = tokenContractId(token);
+  try {
+    const retval = await simulateRead(resolvedToken, "balance", [scAddr(account)]);
+    if (!retval) return null;
+    return BigInt(scValToNative(retval) as bigint);
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the streaming contract's allowance from `owner` in smallest units. */
+export async function readTokenAllowance(
+  token: string,
+  owner: string
+): Promise<bigint | null> {
+  const resolvedToken = tokenContractId(token);
+  try {
+    return await readAllowance(resolvedToken, owner, CONTRACT_ID);
+  } catch {
+    return null;
+  }
 }
 
 /** Creates a payroll batch with a single contract invocation. */

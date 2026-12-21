@@ -130,6 +130,8 @@ export interface MessageParams {
   "governance.timelockSeconds": { seconds: string };
   "governance.activeCount": { count: number };
   "payrollPlanning.runwayEnds": { date: string };
+  "payrollRuns.periodLine": { start: string; end: string; state: string };
+  "payrollRuns.summary": { succeeded: number; total: number; failed: number; pending: number };
   "governance.timelockExpiresIn": { time: string };
   "governance.remaining": { time: string };
 }
@@ -249,6 +251,8 @@ export const MESSAGE_SAMPLES: { [K in keyof MessageParams]: MessageParams[K] } =
   "governance.timelockSeconds": { seconds: "86400" },
   "governance.activeCount": { count: 3 },
   "payrollPlanning.runwayEnds": { date: "2026-01-01T00:00:00Z" },
+  "payrollRuns.periodLine": { start: "2026-12-01", end: "2026-12-31", state: "approved" },
+  "payrollRuns.summary": { succeeded: 1, total: 2, failed: 0, pending: 1 },
   "governance.timelockExpiresIn": { time: "1h 2m" },
   "governance.remaining": { time: "1h 2m" },
 };

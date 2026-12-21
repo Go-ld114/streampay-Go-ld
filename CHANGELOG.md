@@ -15,7 +15,9 @@ interface: they are only ever appended to, never renumbered or reused.
   reusing `lib/stream-validation.ts` and `lib/batch.ts`, per-asset bigint
   totals, chunked idempotent execution with per-line outcomes and resume that
   never double-pays, conflict-safe claims, retry-failed-only, CSV/JSON run
-  report export and a run detail component. Frontend-storage persistence with
+  report export and a run detail component. Wired into the real app through a
+  chain adapter (idempotency journal plus on-chain reconciliation) and the
+  home-page payroll runs panel. Frontend-storage persistence with
   privacy/visibility trade-offs documented in `docs/PAYROLL_RUNS.md`.
 - Reference K-of-N multisig, `contracts/multisig` (`streampay-multisig`) (#50):
   an ed25519 custom account (`__check_auth`) plus an on-chain

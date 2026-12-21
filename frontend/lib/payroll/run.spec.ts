@@ -546,6 +546,35 @@ describe("payroll run execution and resume", () => {
     assert.equal(store.saveIfRevision(claimA.value.run, run.revision), true);
     assert.equal(store.saveIfRevision(claimB.value.run, run.revision), false);
 
+    // A live lease blocks every other claim, including a resume with the same
+    // token — there is no no-op "already mine" success path.
+    const executing = store.get(run.id)!;
+    const sameTokenResume = claimPayrollExecution(executing, {
+      token: "op-a",
+      now: NOW + 20,
+      leaseTtlMs: 1000,
+    });
+    assert.equal(sameTokenResume.ok, false);
+    assert.equal(!sameTokenResume.ok && sameTokenResume.error, "conflict");
+    const otherOperator = claimPayrollExecution(executing, {
+      token: "op-b",
+      now: NOW + 20,
+      leaseTtlMs: 1000,
+    });
+    assert.equal(otherOperator.ok, false);
+    assert.equal(!otherOperator.ok && otherOperator.error, "conflict");
+
+    // After the lease expires a takeover is allowed, with a new revision.
+    const takeover = claimPayrollExecution(executing, {
+      token: "op-b",
+      now: NOW + 10 + 1000,
+      leaseTtlMs: 1000,
+    });
+    assert.equal(takeover.ok, true);
+    if (!takeover.ok) return;
+    assert.equal(takeover.value.run.revision, executing.revision + 1);
+    assert.equal(takeover.value.run.executionToken, "op-b");
+
     // Two concurrent executors from the same approved snapshot: only one claims.
     const store2 = fakeStoreWith(run);
     const first = run;
@@ -576,6 +605,121 @@ describe("payroll run execution and resume", () => {
     assert.equal(winner?.run.state, "completed");
     assert.equal(chain2.created.size, 2);
     assert.equal(chain2.submitCalls.length, 2);
+  });
+
+  it("renews the lease on every line so an active long run cannot be taken over", async () => {
+    const { run } = validatedRun();
+    const store = fakeStoreWith(run);
+    const chain = mockChain();
+    let now = NOW + 10;
+    let heartbeatChecks = 0;
+    let checkedHeartbeat = false;
+
+    const result = await executePayrollRun({
+      run,
+      adapter: chain,
+      token: "op-a",
+      now: () => now,
+      leaseTtlMs: 1000,
+      persist: (next, expected) => {
+        const saved = store.saveIfRevision(next, expected);
+        if (!saved) return false;
+        if (
+          !checkedHeartbeat &&
+          next.state === "executing" &&
+          next.outcomes["L0001"]?.status === "succeeded"
+        ) {
+          checkedHeartbeat = true;
+          // Move past the ORIGINAL claim TTL but stay inside the renewed lease.
+          // The line-1 heartbeat was written at now; the claim was 800ms older.
+          const probe = now + 300;
+          const stored = store.get(run.id)!;
+          const tryOther = claimPayrollExecution(stored, {
+            token: "op-b",
+            now: probe,
+            leaseTtlMs: 1000,
+          });
+          assert.equal(tryOther.ok, false);
+          assert.equal(!tryOther.ok && tryOther.error, "conflict");
+          heartbeatChecks += 1;
+          now = probe;
+        } else if (
+          next.state === "executing" &&
+          next.outcomes["L0001"]?.status === "submitting"
+        ) {
+          // Time passes before the first line outcome is persisted: the lease
+          // heartbeat at the outcome write is what keeps ownership alive.
+          now = NOW + 10 + 800;
+        }
+        return true;
+      },
+    });
+
+    assert.equal(result.error, undefined);
+    assert.equal(result.run.state, "completed");
+    assert.equal(heartbeatChecks, 1);
+    assert.equal(chain.created.size, 2);
+  });
+
+  it("stops a stale executor after a takeover so the run is never paid twice", async () => {
+    const { run } = validatedRun();
+    const store = fakeStoreWith(run);
+    const chain = mockChain();
+    let now = NOW + 10;
+    let tookOver = false;
+
+    const staleResult = await executePayrollRun({
+      run,
+      adapter: chain,
+      token: "op-a",
+      now: () => now,
+      leaseTtlMs: 1000,
+      persist: (next, expected) => {
+        const saved = store.saveIfRevision(next, expected);
+        if (!saved) return false;
+        if (
+          !tookOver &&
+          next.state === "executing" &&
+          next.outcomes["L0001"]?.status === "succeeded"
+        ) {
+          tookOver = true;
+          const stale = store.get(run.id)!;
+          const takeoverNow = NOW + 10 + 5000;
+          const taken = claimPayrollExecution(stale, {
+            token: "op-b",
+            now: takeoverNow,
+            leaseTtlMs: 1000,
+          });
+          assert.equal(taken.ok, true);
+          if (!taken.ok) return false;
+          assert.equal(store.saveIfRevision(taken.value.run, stale.revision), true);
+          now = takeoverNow;
+        }
+        return true;
+      },
+    });
+
+    // Old operator lost the lease before line 2: conflict, no second submit.
+    assert.equal(staleResult.claimed, true);
+    assert.equal(staleResult.error, "conflict");
+    assert.equal(chain.submitCalls.length, 1);
+    const takenRun = store.get(run.id)!;
+    assert.equal(takenRun.state, "executing");
+    assert.equal(takenRun.executionToken, "op-b");
+
+    // The new operator resumes from the taken-over record and completes once.
+    const resumed = await executePayrollRun({
+      run: takenRun,
+      adapter: chain,
+      token: "op-b",
+      now: () => NOW + 10 + 10_000,
+      leaseTtlMs: 1000,
+      persist: (next, expected) => store.saveIfRevision(next, expected),
+    });
+    assert.equal(resumed.error, undefined);
+    assert.equal(resumed.run.state, "completed");
+    assert.equal(chain.created.size, 2);
+    assert.equal(chain.submitCalls.length, 2);
   });
 
   it("exports JSON and CSV run reports whose totals match line sums", () => {
